@@ -18,6 +18,15 @@ export function mapsRouter(storage: MapStorage): Router {
     res.json(await storage.list());
   });
 
+  router.get('/:id/meta', async (req, res) => {
+    const meta = await storage.meta(req.params.id);
+    if (!meta) {
+      res.status(404).json({ error: 'Map not found' });
+      return;
+    }
+    res.json(meta);
+  });
+
   router.get('/:id', async (req, res) => {
     const json = await storage.read(req.params.id);
     if (json === null) {

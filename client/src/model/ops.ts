@@ -88,7 +88,13 @@ export function duplicateItems(doc: MapDocument, ids: readonly string[], offset:
     created.push(id);
     return id;
   };
-  const symbols = doc.symbols.filter((s) => set.has(s.id)).map((s) => ({ ...s, id: fresh(), x: s.x + offset[0], y: s.y + offset[1] }));
+  const symbols = doc.symbols
+    .filter((s) => set.has(s.id))
+    .map((s) => {
+      // A copy of a settlement is a new settlement: it does not open the original's town map.
+      const { link: _link, ...rest } = s;
+      return { ...rest, id: fresh(), x: s.x + offset[0], y: s.y + offset[1] };
+    });
   const labels = doc.labels.filter((l) => set.has(l.id)).map((l) => ({ ...l, id: fresh(), x: l.x + offset[0], y: l.y + offset[1] }));
   const paths = doc.paths
     .filter((p) => set.has(p.id))
@@ -121,6 +127,19 @@ export function floodTerrain(doc: MapDocument, terrainId: string | null, onlyLan
   const { layer, value } = withTerrainId(copy, terrainId);
   fillTerrain(layer, value, onlyLand);
   return touch({ ...doc, terrain: layer });
+}
+
+/** Points a settlement at its town map (`mapId`), or detaches it (`null`). */
+export function setSymbolLink(doc: MapDocument, symbolId: string, mapId: string | null): MapDocument {
+  if (!doc.symbols.some((s) => s.id === symbolId)) return doc;
+  return touch({
+    ...doc,
+    symbols: doc.symbols.map((s) => {
+      if (s.id !== symbolId) return s;
+      const { link: _link, ...rest } = s;
+      return mapId ? { ...rest, link: mapId } : rest;
+    }),
+  });
 }
 
 /* Map-level properties ------------------------------------------------------------------------ */

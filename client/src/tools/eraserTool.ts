@@ -24,7 +24,7 @@ export function createEraserTool(): Tool {
 
   const eraseAt = (x: number, y: number) => {
     const s = useEditor.getState();
-    const refs = pickInCircle(s.doc, x, y, s.options.eraser.size, kinds());
+    const refs = pickInCircle(s.doc, x, y, s.options.eraser.size, kinds(), s.camera.zoom);
     if (!refs.length) return;
     removed += refs.length;
     s.update(removeItems(s.doc, refs.map((r) => r.id)));

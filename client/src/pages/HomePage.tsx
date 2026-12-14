@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { deleteMap, listMaps, loadMap, saveMap } from '../api/maps';
 import type { MapSummary } from '../api/maps';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { renderThumbnail } from '../engine/exportMap';
 import { documentFromJson, documentToJson, makeId } from '../model/document';
 import { downloadText, projectFileName } from '../utils/files';
+import { whenIdle } from '../utils/idle';
 import { navigate } from '../utils/router';
 import { MapCard } from './home/MapCard';
 import { NewWorldDialog } from './home/NewWorldDialog';
@@ -50,12 +50,18 @@ export function HomePage() {
     if (notice) noticeBox.current?.scrollIntoView({ block: 'nearest' });
   }, [notice]);
 
+  // Opening a map is the likeliest next step from here, so the studio (and the art) is fetched while the browser is idle.
+  useEffect(() => {
+    whenIdle(() => void import('./EditorPage').catch(() => undefined));
+  }, []);
+
   async function importText(text: string, label: string) {
     setNotice(null);
     try {
       // A copy gets its own id, so importing never overwrites a map that already exists.
       const doc = { ...documentFromJson(text), id: makeId() };
-      const thumbnail = await renderThumbnail(doc).catch(() => undefined);
+      // The renderer brings all the art with it, so it is only fetched when there is a picture to draw.
+      const thumbnail = await import('../engine/exportMap').then((m) => m.renderThumbnail(doc)).catch(() => undefined);
       await saveMap(doc, thumbnail);
       navigate(`/editor/${doc.id}`);
     } catch (e) {

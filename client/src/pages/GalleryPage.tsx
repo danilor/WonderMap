@@ -7,10 +7,12 @@ import { getTerrainTile } from '../engine/terrain/tiles';
 import { BACKDROPS, drawBackdrop, type Backdrop } from '../utils/backdrop';
 import { setParams, type Route } from '../utils/router';
 import { fontCss } from '@wondermap/illustrations';
+import { PathsTab } from './gallery/PathsTab';
 
 /**
  * Art gallery (`#/gallery`): every generated illustration on one page, for art authors.
- * Query: tab=symbols|terrain|frames|labels, category, q, theme, zoom, bg, debug=1, variants=N
+ * Query: tab=symbols|terrain|paths|frames|labels, category, q, theme, zoom, bg, debug=1, variants=N
+ * (on the paths tab `bg` is the id of the terrain under the paths, e.g. `bg=cobble`, and `q` filters the styles).
  */
 export function GalleryPage({ route }: { route: Route }) {
   const tab = route.params.get('tab') ?? 'symbols';
@@ -44,7 +46,7 @@ export function GalleryPage({ route }: { route: Route }) {
         </a>
         <span className="text-secondary small">Art gallery</span>
         <ul className="nav nav-pills ms-3">
-          {(['symbols', 'terrain', 'frames', 'labels'] as const).map((t) => (
+          {(['symbols', 'terrain', 'paths', 'frames', 'labels'] as const).map((t) => (
             <li className="nav-item" key={t}>
               <button className={`nav-link py-1 ${tab === t ? 'active' : ''}`} onClick={() => set({ tab: t })}>
                 {t[0]!.toUpperCase() + t.slice(1)}
@@ -121,6 +123,7 @@ export function GalleryPage({ route }: { route: Route }) {
         )}
 
         {tab === 'terrain' && <TerrainTab theme={theme} zoom={zoom} />}
+        {tab === 'paths' && <PathsTab theme={theme} zoom={zoom} terrainId={route.params.get('bg') ?? 'grass'} query={query} />}
         {tab === 'frames' && <FramesTab />}
         {tab === 'labels' && <LabelsTab theme={theme} />}
       </main>

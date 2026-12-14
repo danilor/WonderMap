@@ -10,6 +10,7 @@ export default definePathStyle({
   minWidth: 1.5,
   maxWidth: 7,
   order: 50,
+  maps: ['world'],
   blurb: 'A dotted trade or voyage route',
   draw({ ctx, points, widths, theme }) {
     const w = widths[Math.floor(widths.length / 2)] ?? 3;

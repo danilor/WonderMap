@@ -1,6 +1,6 @@
 import { rgba } from '../kit/colors';
 import { clipped, linearGradient, shades, shape, softBlob, stipple, type Shades } from '../kit/draw';
-import { TAU } from '../kit/math';
+import { clamp, TAU } from '../kit/math';
 import { jagged } from '../kit/shapes';
 import type { Ctx2D, Rng, Vec2 } from '../kit/types';
 import { drawBoulder, drawScree, strataLines } from './relief-common';
@@ -146,14 +146,15 @@ export function drawArch(ctx: Ctx2D, o: ArchOptions): void {
     hole.push([cx + ox * Math.cos(a), baseY - oy * Math.sin(a) * (1 + rand.range(-0.04, 0.04))]);
   }
   const poly: Vec2[] = [...outer, ...hole];
-  const lw = Math.max(1, w * 0.03);
+  // Unlike the other rocks the arch is wide, so the line is capped instead of growing with it.
+  const lw = clamp(w * 0.018, 1, 1.5);
   if (o.shadow !== false) softBlob(ctx, cx + w * 0.2, baseY + 1, w * 0.7, Math.max(3, w * 0.12), '#1d160c', 0.4);
   shape(ctx, poly, { fill: o.ink, stroke: o.ink, width: lw * 2 });
   shape(ctx, poly, { fill: linearGradient(ctx, cx - w / 2, 0, cx + w / 2, 0, [[0, tones.light], [0.4, tones.base], [0.8, tones.shade], [1, tones.deep]]) });
   clipped(ctx, poly, () => {
     strataLines(ctx, rand, poly, Math.max(3, h / 12), tones.deep, 0.22);
     // Soffit: the shaded underside of the span follows the opening.
-    shape(ctx, hole.map((p): Vec2 => [p[0] + 0.6, p[1] - 0.8]), { stroke: rgba('#120f1c', 0.55), width: 3.2, closed: false, smooth: true });
+    shape(ctx, hole.map((p): Vec2 => [p[0] + 0.6, p[1] - 0.8]), { stroke: rgba('#120f1c', 0.45), width: 2.4, closed: false, smooth: true });
     shape(ctx, outer.slice(0, 6).map((p): Vec2 => [p[0] + w * 0.06, p[1] + 1]), { stroke: rgba(tones.highlight, 0.5), width: lw * 1.1, closed: false });
     stipple(ctx, rand, poly, Math.round(w * 0.8), { color: tones.deep, radius: 0.5, alpha: 0.35 });
     shape(ctx, jagged(rand, [cx - w * 0.3, baseY - h * 0.8], [cx - w * 0.22, baseY - h * 0.52], 4, 0.8), { stroke: rgba(o.ink, 0.55), width: 0.9, closed: false });

@@ -38,6 +38,7 @@ WonderMap/
 ├─ illustrations/                        ALL ARTWORK. Code only, no images. Imported as @wondermap/illustrations
 │  ├─ README.md                          how to make art (read this to add a creature)
 │  ├─ index.ts  catalog.ts  categories.ts
+│  ├─ themeCatalog.ts  collect.ts        themes and frames apart from the symbols (5.6); the folder-reading helper both use
 │  ├─ kit/                               the drawing toolkit: rng, noise, colors, shapes, draw, texture, bounds…
 │  ├─ parts/                             shared building blocks reused by many symbols (trees, peaks, houses, ships…)
 │  ├─ symbols/<category>/                one file per illustration (or per family)
@@ -49,19 +50,22 @@ WonderMap/
 │  ├─ public/samples/                    the example maps: <slug>.wondermap.json and a <slug>.jpg thumbnail each
 │  │                                     (aldoria is hand-made; avatar, westeros and middle-earth are generated)
 │  └─ src/
-│     ├─ main.tsx  App.tsx               entry point and page switch
+│     ├─ main.tsx  App.tsx               entry point and page switch (the studio and the gallery load on demand, 10.1)
 │     ├─ pages/                          HomePage (library) · EditorPage · GalleryPage (art browser) · home/* (the
 │     │                                  Example maps gallery and the list of examples)
-│     ├─ editor/                         the painting studio: MapView, TopBar, ToolRail, StatusBar, EdgeChips,
-│     │                                  LabelEditor, hooks (render loop, input, hotkeys, autosave), panels/, dialogs/
-│     ├─ components/                     small reusable widgets (Slider, Segmented, palette tiles, previews)
+│     ├─ editor/                         the painting studio: MapView, TopBar, ToolRail, StatusBar, EdgeChips (+ the
+│     │                                  chipLayout rules), LabelEditor, hooks (render loop, input, hotkeys, autosave,
+│     │                                  Inspector box), panels/, dialogs/
+│     ├─ components/                     small reusable widgets (Slider, Segmented, palette tiles, previews) and the
+│     │                                  loading states of the lazy pages (PageLoading, PageFailed, LoadBoundary)
 │     ├─ tools/                          one file per tool + selection geometry, scatter, overlay helpers
 │     ├─ engine/                         rendering and geometry: camera, scene, MapRenderer, terrain/, sprites/,
-│     │                                  labels, paths, picking, symbols, paper, exportMap
+│     │                                  labels (+ labelBoost), paths, picking, symbols, paper, exportMap
 │     ├─ model/                          the document: types, document (create/expand/parse), ops, terrainLayer
 │     ├─ store/                          editorStore (Zustand) and history
 │     ├─ api/maps.ts                     fetch wrapper for the server
-│     ├─ utils/                          router, files (download/upload), backdrop (the ground behind a symbol)
+│     ├─ utils/                          router, files (download/upload), backdrop (the ground behind a symbol),
+│     │                                  lazyComponent and idle (loading pages on demand)
 │     ├─ devtools/                       the asset catalog: what to draw, how to draw it, how to write ASSETS.md
 │     │                                  (used by tools/assets.mjs and a test; nothing in the app imports it), and
 │     │                                  samples/: the generator of the example maps (section 14.7)
@@ -135,7 +139,8 @@ on-screen size.
 ### 5.1 The contract
 
 Every kind of art is a plain definition object created with a `define…` helper from `illustrations/kit/define.ts`.
-`catalog.ts` finds the files by folder with `import.meta.glob`, so adding art never means editing a list.
+`catalog.ts` finds the files by folder with `import.meta.glob` (`themeCatalog.ts` does the same for `themes/` and
+`frames/`), so adding art never means editing a list.
 
 | Folder | Default export | Definition (see `kit/types.ts`) |
 |--------|----------------|---------------------------------|
@@ -157,7 +162,8 @@ The catalog throws while loading (so the gallery, the app and the tests fail lou
 a symbol with an unknown category or a non-positive size, a brush that names an unknown symbol or category, a theme
 that names an unknown frame, or more than 250 terrains. It fills in defaults (`anchor [0.5, 0.92]`, 6 variants,
 order 100, placement `any`, layer from the category) and exports resolved definitions, lookups by id (`symbolById`,
-`terrainById`…), `symbolsInCategory`, `brushesInCategory`, `getTheme`, `getFrame` and `DEFAULT_THEME_ID`.
+`terrainById`…), `symbolsInCategory`, `brushesInCategory`, `getTheme`, `getFrame` and `DEFAULT_THEME_ID`. The themes,
+the frames and the check that a theme's frame exists live in `themeCatalog.ts`, which `catalog.ts` re-exports.
 
 ### 5.3 Drawing rules that the engine relies on
 
@@ -207,6 +213,13 @@ when fonts finish loading (`onFontsLoaded`).
 `@wondermap/illustrations` exports the catalog, `ensureFonts`, `fontCss` and the types; `@wondermap/illustrations/kit`
 exports the toolkit (the engine uses it for RNG, canvas creation and colour grading). The package is consumed as
 TypeScript source; there is no build step.
+
+Two smaller entry points exist for the library page: `@wondermap/illustrations/themes` (`themeCatalog.ts`: themes,
+frames, `getTheme`, `getFrame`) and `@wondermap/illustrations/fonts` (the font list and its CSS). The main entry
+evaluates every symbol file the moment anything imports it, which is about 1.5 MB of JavaScript, so code that only needs
+a theme, such as `model/document.ts` and the *New world* dialog, imports `/themes`; otherwise the title screen could not
+open without the art ([15](#15-performance-and-limits)). Anything that needs symbols, brushes or terrains imports the
+main entry and belongs to the studio or the gallery.
 
 ## 6. The document model
 
@@ -370,6 +383,11 @@ drawn pixels, not the whole box.
 - **Labels** (`engine/labels.ts`): the text is measured once per label object (documents are immutable) and each glyph
   is placed individually, straight or along a circular arc for the *curve* slider; the halo is drawn first. The cache is
   keyed by theme and a "fonts loaded" epoch, so labels measured with a fallback font are redone when the real font arrives.
+  **Zoomed out, the editor enlarges names** (`engine/labelBoost.ts`): below zoom 1 a name is scaled around its anchor so
+  it is at least 12 px high on screen, fading in towards zoom 0.5 and by at most ×2, so a 22 px town name stays readable
+  when the whole map is in view and small names fade away rather than pile up. The scene, the renderer, picking, the
+  selection frame and the eraser all pass the camera zoom, so what you click is what you see. **The export never
+  enlarges** (it passes no zoom), so exported names keep their true size.
 - **Paper** (`engine/paper.ts`): a 512 px fibre texture, generated once per theme, is multiplied over the whole map, and
   a vignette darkens the edges.
 
@@ -437,6 +455,15 @@ shortcuts is in the README.
 `utils/router.ts` is a tiny hash router (`#/`, `#/editor/:id`, `#/gallery?…`), so any static host or the Express
 fallback can serve the app. `App.tsx` switches the page.
 
+**Loading.** Only the title screen is in the first download. `EditorPage` and `GalleryPage` load when their route is
+first opened (`utils/lazyComponent.ts` wraps `React.lazy` for named exports; the build gives them their own
+`EditorPage-*.js` and `GalleryPage-*.js` files). The art and the renderer sit in one more shared file, which both pages
+need, so the title screen never downloads them until a page asks ([15](#15-performance-and-limits)). While a page loads,
+`PageLoading` shows. If the file cannot be fetched (offline, or a new build replaced it while the tab was open),
+`LoadBoundary` shows `PageFailed` with *Reload* and *My maps* instead of a blank window. When the browser is idle the title
+screen loads the studio ahead of time (`utils/idle.ts`), so opening a map is usually instant, and it loads
+`engine/exportMap` on demand to make the thumbnail of an imported file.
+
 - **HomePage:** the map library (cards with thumbnails, rename, download, delete), *New world* (size presets or custom
   size, theme), *Open a project file*, *Sample world* (opens Aldoria), the **Example maps** gallery, a link to the art
   gallery, and a clear message when the server cannot be reached. The gallery (`home/ExampleMaps.tsx`, with its list in
@@ -445,7 +472,7 @@ fallback can serve the app. `App.tsx` switches the page.
   touched and opening an example twice makes two copies. The card picture is `samples/<slug>.jpg`.
 - **EditorPage:** loads the map and the fonts together (`api/maps.ts` → `parseDocument` → `store.open`) while showing
   "Unrolling the map…"; a failure shows the reason with *Try again* and *My maps*. The studio lives inside it, and
-  `App.tsx` gives the page `key={id}` so switching maps resets all state. A failing autosave raises a banner with
+  `App.tsx` gives each map its own `key` so switching maps resets all state. A failing autosave raises a banner with
   *Retry* and *Download copy*, so the work can always be rescued.
 - **GalleryPage:** a browser for the art with tabs (symbols, terrain, frames, labels), category and search filters,
   theme, zoom, background and a `debug=1` overlay. Its settings live in the URL, so a view can be bookmarked.
@@ -454,7 +481,10 @@ fallback can serve the app. `App.tsx` switches the page.
 
 `editor/MapView.tsx` hosts the two canvases, the edge chips and the label box and wires the three hooks
 (`useRenderLoop`, `useMapInput`, `useHotkeys`). `TopBar` (name, undo/redo, zoom, save state, Add canvas, Style, Export,
-"⋯" menu), `ToolRail`, `StatusBar` and `EdgeChips` (the round **+** handles that add canvas) surround it.
+"⋯" menu), `ToolRail`, `StatusBar` and `EdgeChips` (the round **+** handles that add canvas) surround it. The ground
+behind the map is the neutral dark `WORKSPACE_COLOR` (`engine/MapRenderer.ts`), which the canvas and the view share.
+`editor/chipLayout.ts` decides where the chips go: beside each map edge that is in view, kept inside the view, and slid
+along their edge out from under the Inspector, whose box it reports (`useBoxReport`) because the panel floats over the map.
 
 Panels (`editor/panels/`): `TerrainPanel` (modes, brush size, grouped palette, whole-map fills), `SymbolPanel`
 (search, category tabs, size, scatter radius, random options), `PathPanel`, `LabelPanel`, `EraserPanel`, `TipPanels`
@@ -463,7 +493,7 @@ Panels (`editor/panels/`): `TerrainPanel` (modes, brush size, grouped palette, w
 
 `components/` holds the shared widgets. Palette thumbnails (`SymbolThumb`, `TerrainSwatch`, `BrushPreview`,
 `PathPreview`) draw the real art through the sprite cache; `LazyMount` draws a tile only when it scrolls into view so a
-239-symbol palette opens instantly.
+palette of hundreds of symbols opens instantly.
 
 ### 10.3 Styling
 
@@ -540,7 +570,7 @@ behind something that adds access control.
 | Layer | Tool | Where | What it covers |
 |-------|------|-------|----------------|
 | Art | Vitest | `illustrations/tests/` | The catalog's rules (ids, categories, design boxes, brushes, terrains, themes, frames, fonts, path widths, overdraw) and a smoke test that draws **every variant of every symbol, every terrain tile, path style and frame** on a recording fake canvas. It checks that nothing throws, nothing paints NaN or an invalid colour, something is painted, the same seed always gives the same drawing, and the variants really differ |
-| Logic | Vitest | `client/src/**/*.test.ts` | The document model and operations, terrain painting and the RLE format, history limits, camera maths, picking, paths, labels, symbols, scatter, selection geometry, terrain fields, the shipped sample world, the **example maps** (the registry, the builder that makes them, and that each committed file is exactly what its code makes, [14.7](#147-the-example-maps-npm-run-samples)), and the **asset catalog guard** that fails when `ASSETS.md` or its pictures are out of date ([14.6](#146-the-asset-catalog-assetsmd)) |
+| Logic | Vitest | `client/src/**/*.test.ts` | The document model and operations, terrain painting and the RLE format, history limits, camera maths, picking, paths, labels (and how much they are enlarged when the map is zoomed out), where the **+** chips go, symbols, scatter, selection geometry, terrain fields, the shipped sample world, the **example maps** (the registry, the builder that makes them, and that each committed file is exactly what its code makes, [14.7](#147-the-example-maps-npm-run-samples)), the **asset catalog guard** that fails when `ASSETS.md` or its pictures are out of date ([14.6](#146-the-asset-catalog-assetsmd)), and the **start-up guard** (`startup.test.ts`) that fails when something the title screen loads imports the art ([15](#15-performance-and-limits)) |
 | API | Vitest + supertest | `server/tests/` | Every endpoint, body validation, ids that could escape the data folder, overlapping saves, thumbnails and dates, 404s, and the static-file and cache headers |
 | End to end | Playwright | `e2e/` | The real production build in a real browser: creating a world, painting, undo and redo, box selection, hotkeys, zoom, saving and reloading, adding canvas, renaming and restyling, exporting a PNG, downloading and importing a project file, the sample world, every example map on the title screen (its picture, and that opening it makes an editable copy), and the server going away and coming back |
 
@@ -622,7 +652,7 @@ A project file is exactly what the server stores (`*.wondermap.json`), so *Downl
 ### 14.6 The asset catalog (ASSETS.md)
 
 [ASSETS.md](ASSETS.md) is **generated**: a picture of every terrain, symbol, brush, path style, label style, font,
-theme and frame (346 in all). `npm run assets` draws the pictures into `docs/assets/` as WebP and writes the Markdown,
+theme and frame (502 at the time of writing, which includes the town art that v0.2 is adding). `npm run assets` draws the pictures into `docs/assets/` as WebP and writes the Markdown,
 and a unit test keeps both honest. Do not edit either by hand.
 
 ```
@@ -751,7 +781,7 @@ is committed.
 | Map size | 400–10 000 px per side, at most 40 MP (a 4800 × 3200 continent is 15 MP) |
 | Export | At most 64 MP per image, with progress and cancel |
 | Saving | The whole map is sent after 1.2 s of quiet (the 487-thing sample world is 85 KB, the 2,351-thing Middle-earth example 281 KB, a typical map is well under 1 MB); the server accepts up to 40 MB |
-| Bundle | About 1.06 MB of JavaScript (354 kB gzipped), mostly the generated art; code-splitting is on the [plan](PLAN.md) |
+| Bundle | The title screen needs 286 kB of JavaScript (92 kB gzipped) and none of the art. The studio (116 kB), the gallery (9 kB) and the art with the renderer (1.6 MB, 552 kB gzipped; one file, because the catalog evaluates every symbol) are separate files, downloaded when a page opens; the studio and the art are also fetched ahead of time, in idle time while the title screen is up ([10.1](#101-pages-and-routing)). Every file has a content hash and is cached for a year. `client/src/startup.test.ts` walks the static imports from `main.tsx` and fails if the title screen's code ever reaches the art, or either lazy page, again ([5.6](#56-package-entry-points)) |
 
 ## 16. Extension recipes
 
@@ -781,4 +811,6 @@ is committed.
 - **Browsers:** developed and tested on Chromium (Edge). Only standard web APIs are used, but Firefox and Safari have
   not been tested.
 - **World maps only.** Town, city, castle and dungeon maps are planned (see [PLAN.md](PLAN.md)).
-- Small polish items and art that could be better are listed in [PLAN.md](PLAN.md#41-polish-and-known-issues-small).
+- **The studio downloads all the art at once** (1.6 MB, 552 kB gzipped, once per build). Loading symbols per category
+  would need a catalog that does not evaluate every symbol file up front (an idea in [PLAN.md](PLAN.md#42-improvements-to-consider)).
+- Small nits in the newest art are listed in [PLAN.md](PLAN.md#41-polish-and-known-issues-small).

@@ -113,3 +113,15 @@ h6,
 .wm-scroll {
   overflow: auto;
 }
+
+.page-loading {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.8rem;
+  font-family: var(--wm-font-display);
+  color: var(--wm-gold-2);
+  letter-spacing: 0.08em;
+}

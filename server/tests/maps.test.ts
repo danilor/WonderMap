@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
@@ -121,7 +121,66 @@ describe('maps API', () => {
   it('answers unknown maps and routes with 404', async () => {
     const app = createApp({ dataDir });
     expect((await request(app).get(`/api/maps/${ID}`)).status).toBe(404);
+    expect((await request(app).get(`/api/maps/${ID}/meta`)).status).toBe(404);
     expect((await request(app).delete(`/api/maps/${ID}`)).status).toBe(404);
     expect((await request(app).get('/api/nothing')).status).toBe(404);
+  });
+});
+
+describe('town maps', () => {
+  const TOWN = 'town_abcd12';
+  const makeTown = (patch: Record<string, unknown> = {}) =>
+    makeMap({ schema: 2, id: TOWN, name: 'Oakvale', kind: 'town', parent: { mapId: ID, symbolId: 'sym_1' }, ...patch });
+
+  it('reports the kind and the parent of every map', async () => {
+    const app = createApp({ dataDir });
+    await request(app).put(`/api/maps/${ID}`).send({ map: makeMap({ schema: 2 }) });
+    const saved = await request(app).put(`/api/maps/${TOWN}`).send({ map: makeTown() });
+    expect(saved.body).toMatchObject({ id: TOWN, kind: 'town', parentId: ID });
+
+    const list = await request(app).get('/api/maps');
+    const byId = new Map(list.body.map((m: { id: string }) => [m.id, m]));
+    expect(byId.get(ID)).toMatchObject({ kind: 'world', parentId: null });
+    expect(byId.get(TOWN)).toMatchObject({ kind: 'town', parentId: ID, name: 'Oakvale' });
+  });
+
+  it('serves the light meta of one map', async () => {
+    const app = createApp({ dataDir });
+    await request(app).put(`/api/maps/${TOWN}`).send({ map: makeTown(), thumbnail });
+    const res = await request(app).get(`/api/maps/${TOWN}/meta`);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: TOWN, name: 'Oakvale', kind: 'town', parentId: ID, thumbnail });
+    expect(res.body.terrain).toBeUndefined();
+    expect((await request(app).get('/api/maps/short/meta')).status).toBe(400);
+  });
+
+  it('treats a standalone town, odd parents and old files safely', async () => {
+    const app = createApp({ dataDir });
+    const standalone = await request(app).put(`/api/maps/${TOWN}`).send({ map: makeTown({ parent: undefined }) });
+    expect(standalone.body).toMatchObject({ kind: 'town', parentId: null });
+
+    const odd = await request(app).put(`/api/maps/${TOWN}`).send({ map: makeTown({ parent: { mapId: '../escape' } }) });
+    expect(odd.body.parentId).toBeNull();
+
+    const world = await request(app).put(`/api/maps/${ID}`).send({ map: makeMap({ parent: { mapId: TOWN, symbolId: 'x' } }) });
+    expect(world.body).toMatchObject({ kind: 'world', parentId: null });
+
+    // A meta file written before towns existed has neither field.
+    const legacy = { id: ID, name: 'Legacy', width: 2400, height: 1600, createdAt: 'a', updatedAt: 'b', thumbnail: null };
+    await writeFile(path.join(dataDir, 'maps', `${ID}.meta.json`), JSON.stringify(legacy));
+    const meta = await request(app).get(`/api/maps/${ID}/meta`);
+    expect(meta.body).toMatchObject({ name: 'Legacy', kind: 'world', parentId: null });
+    expect((await request(app).get('/api/maps')).body.find((m: { id: string }) => m.id === ID)).toMatchObject({ kind: 'world', parentId: null });
+  });
+
+  it('keeps the towns when their world is deleted', async () => {
+    const app = createApp({ dataDir });
+    await request(app).put(`/api/maps/${ID}`).send({ map: makeMap({ schema: 2 }) });
+    await request(app).put(`/api/maps/${TOWN}`).send({ map: makeTown() });
+    expect((await request(app).delete(`/api/maps/${ID}`)).status).toBe(204);
+    const list = await request(app).get('/api/maps');
+    expect(list.body).toHaveLength(1);
+    expect(list.body[0]).toMatchObject({ id: TOWN, parentId: ID });
+    expect((await request(app).get(`/api/maps/${TOWN}`)).status).toBe(200);
   });
 });

@@ -1,10 +1,11 @@
 import { combineSeed, createRng } from '@wondermap/illustrations/kit';
 import { getFrame } from '@wondermap/illustrations';
 import type { MapTheme } from '@wondermap/illustrations';
-import type { MapDocument, MapSymbol, Rect } from '../model/types';
+import type { MapDocument, MapPath, MapSymbol, Rect } from '../model/types';
 import { drawLabel, labelBounds } from './labels';
 import { drawPaper } from './paper';
-import { drawPath, pathGeometry } from './paths';
+import { drawPath, drawPathUnder, drawPiece, isUpright, pathGeometry, pathPieces, styleOf } from './paths';
+import type { PathPiece } from './paths';
 import { drawSymbol } from './sprites/spriteCache';
 import { defOf, intersects, orderSymbols, symbolPaintBounds } from './symbols';
 
@@ -20,31 +21,60 @@ export interface SceneOptions {
   pixelScale: number;
   /** Draw the helper grid (editor option, off for exports unless requested). */
   grid: boolean;
+  /**
+   * Screen px per map px. Only the live view sets it, so names are enlarged while zoomed out (`labelBoost`);
+   * exports leave it out and draw every name at its true size.
+   */
+  zoom?: number;
+}
+
+function drawVisible(ctx: CanvasRenderingContext2D, s: MapSymbol, theme: MapTheme, view: Rect, pixelScale: number): void {
+  const def = defOf(s);
+  if (def && intersects(symbolPaintBounds(s, def), view)) drawSymbol(ctx, def, theme, s, pixelScale);
 }
 
 function drawSymbols(ctx: CanvasRenderingContext2D, list: readonly MapSymbol[], theme: MapTheme, view: Rect, pixelScale: number): void {
-  for (const s of list) {
-    const def = defOf(s);
-    if (!def || !intersects(symbolPaintBounds(s, def), view)) continue;
-    drawSymbol(ctx, def, theme, s, pixelScale);
-  }
+  for (const s of list) drawVisible(ctx, s, theme, view, pixelScale);
 }
 
-/** Symbols lying on the ground, then paths, then upright objects and landmarks (back to front) and flying things. */
+/** The visible paths: flat ones whole, upright ones as pieces sorted back to front. */
+function visiblePaths(paths: readonly MapPath[], view: Rect): { flat: MapPath[]; pieces: PathPiece[] } {
+  const flat: MapPath[] = [];
+  const pieces: PathPiece[] = [];
+  for (const path of paths) {
+    if (!intersects(pathGeometry(path).bounds, view)) continue;
+    if (!isUpright(styleOf(path))) flat.push(path);
+    else for (const piece of pathPieces(path)) if (intersects(piece.bounds, view)) pieces.push(piece);
+  }
+  // Array.prototype.sort is stable, so pieces at the same depth keep their path order.
+  pieces.sort((a, b) => a.y - b.y);
+  return { flat, pieces };
+}
+
+/**
+ * Symbols lying on the ground, then flat paths, then upright objects and the pieces of walls and fences (back to
+ * front) and landmarks, and flying things last.
+ */
 export function drawObjects(ctx: CanvasRenderingContext2D, doc: MapDocument, theme: MapTheme, o: SceneOptions): void {
   const order = orderSymbols(doc.symbols);
   drawSymbols(ctx, order.ground, theme, o.view, o.pixelScale);
-  for (const path of doc.paths) {
-    if (intersects(pathGeometry(path).bounds, o.view)) drawPath(ctx, path, theme, o.pixelScale);
+  const { flat, pieces } = visiblePaths(doc.paths, o.view);
+  for (const path of flat) drawPathUnder(ctx, path, theme, o.pixelScale);
+  for (const path of flat) drawPath(ctx, path, theme, o.pixelScale);
+  let next = 0;
+  for (const s of order.objects) {
+    // A piece goes first when it ties with a symbol, so a tower or gate at the end of a wall covers the wall's end.
+    while (next < pieces.length && pieces[next]!.y <= s.y) drawPiece(ctx, pieces[next++]!, theme, o.pixelScale);
+    drawVisible(ctx, s, theme, o.view, o.pixelScale);
   }
-  drawSymbols(ctx, order.objects, theme, o.view, o.pixelScale);
+  while (next < pieces.length) drawPiece(ctx, pieces[next++]!, theme, o.pixelScale);
   drawSymbols(ctx, order.landmarks, theme, o.view, o.pixelScale);
   drawSymbols(ctx, order.air, theme, o.view, o.pixelScale);
 }
 
 export function drawLabels(ctx: CanvasRenderingContext2D, doc: MapDocument, theme: MapTheme, o: SceneOptions): void {
   for (const label of doc.labels) {
-    if (label.text && intersects(labelBounds(label, theme), o.view)) drawLabel(ctx, label, theme);
+    if (label.text && intersects(labelBounds(label, theme, o.zoom), o.view)) drawLabel(ctx, label, theme, o.zoom);
   }
 }
 

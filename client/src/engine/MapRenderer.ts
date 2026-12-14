@@ -12,7 +12,11 @@ export interface Viewport {
   dpr: number;
 }
 
-export const WORKSPACE_COLOR = '#262b33';
+/**
+ * The workspace around the map: a neutral dark with no colour cast, so the parchment keeps its own warmth.
+ * The canvas paints it and `MapView` gives the same colour to the box around the canvas.
+ */
+export const WORKSPACE_COLOR = '#2a2927';
 
 /**
  * Draws the live editor view of a map: workspace, drop shadow, terrain, objects, labels and frame.
@@ -58,7 +62,7 @@ export class MapRenderer {
 
     this.terrain.sync({ layer: doc.terrain, settings: doc.settings, theme, seed: doc.seed });
     const pending = this.terrain.draw(ctx, view, pixelScale);
-    const scene = { view, pixelScale, grid: doc.settings.grid };
+    const scene = { view, pixelScale, grid: doc.settings.grid, zoom: cam.zoom };
     drawObjects(ctx, doc, theme, scene);
     drawFinish(ctx, doc, theme, scene);
     ctx.restore();

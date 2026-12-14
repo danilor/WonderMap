@@ -1,10 +1,26 @@
 import { readFileSync } from 'node:fs';
+import type { Locator } from '@playwright/test';
 import { expect, test } from '../support/fixtures';
 import { zigzag } from '../support/editor';
 import { pngSize } from '../support/png';
 
 const unique = (label: string) => `E2E ${label} ${Date.now().toString(36)}`;
 const island = zigzag([0.36, 0.64], [0.4, 0.6], 6);
+
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+async function boxOf(locator: Locator): Promise<Box> {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error('The element is not visible');
+  return box;
+}
+
+const overlap = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 test('paints a world, saves it by itself and finds it again after a reload', async ({ page, editor, library }) => {
   const name = unique('Journey');
@@ -71,6 +87,30 @@ test('selects things with a box and deletes them', async ({ page, editor }) => {
 
   await page.keyboard.press('Control+z');
   await expect.poll(() => editor.things()).toBe(2);
+});
+
+test('the "+" button on the right edge stays out from under the Inspector', async ({ page, editor }) => {
+  await editor.createWorld({ name: unique('Chips'), preset: 'region' });
+  await editor.stamp('settlements', 'castle.keep', [0.5, 0.5]);
+  await editor.label('town', 'Rookhold', [0.5, 0.42]);
+  await editor.draw('river', [[0.52, 0.56], [0.5, 0.64], [0.53, 0.72]]);
+  await expect.poll(() => editor.things()).toBe(3);
+
+  const chip = page.getByRole('button', { name: 'Add canvas to the right' });
+  const inspector = page.getByTestId('inspector');
+  await editor.tool('select');
+  await expect(inspector).toBeHidden();
+  const resting = await boxOf(chip);
+
+  // Everything selected makes the tallest Inspector: a symbol, a label and a path all have fields to show.
+  await page.keyboard.press('Control+a');
+  await expect(inspector).toBeVisible();
+  const card = await boxOf(inspector);
+  expect(overlap(resting, card), 'without the fix the chip would sit under the Inspector').toBe(true);
+
+  await expect.poll(async () => overlap(await boxOf(chip), card)).toBe(false);
+  await chip.click();
+  await expect(page.getByTestId('expand-dialog')).toBeVisible();
 });
 
 test('every tool can be picked with its hotkey', async ({ page, editor }) => {

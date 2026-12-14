@@ -5,7 +5,7 @@ import { flushBurst } from '../editor/burst';
 import { ExpandDialog } from '../editor/dialogs/ExpandDialog';
 import { ExportDialog } from '../editor/dialogs/ExportDialog';
 import { SettingsDialog } from '../editor/dialogs/SettingsDialog';
-import type { Side } from '../editor/EdgeChips';
+import type { Side } from '../editor/chipLayout';
 import { MapView } from '../editor/MapView';
 import { Inspector } from '../editor/panels/Inspector';
 import { ToolPanel } from '../editor/panels/ToolPanel';
@@ -15,6 +15,7 @@ import { TopBar } from '../editor/TopBar';
 import { useAutosave } from '../editor/useAutosave';
 import { useHotkeys } from '../editor/useHotkeys';
 import { documentToJson } from '../model/document';
+import type { Rect } from '../model/types';
 import { isDirty, useEditor } from '../store/editorStore';
 import { downloadText, projectFileName } from '../utils/files';
 import { navigate } from '../utils/router';
@@ -85,6 +86,7 @@ function Studio() {
   const autosave = useAutosave();
   const [dialog, setDialog] = useState<DialogId | null>(null);
   const [side, setSide] = useState<Side | null>(null);
+  const [inspectorBox, setInspectorBox] = useState<Rect | null>(null);
 
   useHotkeys(() => void autosave.flush());
   useEffect(() => {
@@ -114,8 +116,8 @@ function Studio() {
         <ToolRail />
         <ToolPanel />
         <div className="stage">
-          <MapView onExpand={openExpand} />
-          <Inspector />
+          <MapView onExpand={openExpand} avoid={inspectorBox} />
+          <Inspector onBox={setInspectorBox} />
           {autosave.status === 'error' && (
             <div className="map-banner" role="alert" data-testid="save-error">
               <i className="bi bi-exclamation-triangle" />

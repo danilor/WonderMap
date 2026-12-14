@@ -314,12 +314,12 @@
 
 /* ---- Map view ------------------------------------------------------------------------ */
 
+/* The workspace colour behind the map comes from WORKSPACE_COLOR (engine/MapRenderer.ts): the canvas and this box share it. */
 .map-view {
   position: relative;
   flex: 1;
   overflow: hidden;
   touch-action: none;
-  background: #262b33;
   user-select: none;
   outline: none;
 }

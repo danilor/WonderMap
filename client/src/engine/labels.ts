@@ -1,10 +1,15 @@
 import { fontCss, labelStyleById, labelStyles } from '@wondermap/illustrations';
 import type { MapTheme, ResolvedLabelStyle } from '@wondermap/illustrations';
 import type { MapLabel, Rect } from '../model/types';
+import { labelBoost } from './labelBoost';
 
 /**
  * Map labels: straight or bent along a circular arc, with a soft halo so they stay readable on any terrain.
  * Layouts are measured once per label object (documents are immutable, so an edit makes a new object).
+ *
+ * `zoom` (screen px per map px) is optional everywhere. Only the live editor view passes it: a name is then enlarged
+ * around its anchor while the map is zoomed out (see `labelBoost`), and its bounds and hit area grow with it.
+ * Without it a label has its true size, which is what exports and the catalog use.
  */
 
 /** The text bends by up to this many radians over its full length at `curve = ±1`. */
@@ -156,8 +161,9 @@ export function labelGeometry(label: MapLabel, theme: MapTheme): LabelGeometry {
 }
 
 /** Axis-aligned bounds of the rotated label in map space. */
-export function labelBounds(label: MapLabel, theme: MapTheme): Rect {
-  const { box } = labelGeometry(label, theme);
+export function labelBounds(label: MapLabel, theme: MapTheme, zoom?: number): Rect {
+  const { box, size } = labelGeometry(label, theme);
+  const k = labelBoost(size, zoom);
   const cos = Math.cos(label.rotation);
   const sin = Math.sin(label.rotation);
   let x0 = Infinity;
@@ -170,8 +176,8 @@ export function labelBounds(label: MapLabel, theme: MapTheme): Rect {
     [box.x1, box.y1],
     [box.x0, box.y1],
   ] as const) {
-    const x = label.x + cx * cos - cy * sin;
-    const y = label.y + cx * sin + cy * cos;
+    const x = label.x + k * (cx * cos - cy * sin);
+    const y = label.y + k * (cx * sin + cy * cos);
     if (x < x0) x0 = x;
     if (x > x1) x1 = x;
     if (y < y0) y0 = y;
@@ -180,25 +186,28 @@ export function labelBounds(label: MapLabel, theme: MapTheme): Rect {
   return { x0, y0, x1, y1 };
 }
 
-export function labelContains(label: MapLabel, theme: MapTheme, x: number, y: number, slop = 0): boolean {
-  const { box } = labelGeometry(label, theme);
+export function labelContains(label: MapLabel, theme: MapTheme, x: number, y: number, slop = 0, zoom?: number): boolean {
+  const { box, size } = labelGeometry(label, theme);
+  const k = labelBoost(size, zoom);
   const cos = Math.cos(-label.rotation);
   const sin = Math.sin(-label.rotation);
   const dx = x - label.x;
   const dy = y - label.y;
   const lx = dx * cos - dy * sin;
   const ly = dx * sin + dy * cos;
-  return lx >= box.x0 - slop && lx <= box.x1 + slop && ly >= box.y0 - slop && ly <= box.y1 + slop;
+  return lx >= box.x0 * k - slop && lx <= box.x1 * k + slop && ly >= box.y0 * k - slop && ly <= box.y1 * k + slop;
 }
 
 const supportsSpacing = typeof CanvasRenderingContext2D !== 'undefined' && 'letterSpacing' in CanvasRenderingContext2D.prototype;
 
-export function drawLabel(ctx: CanvasRenderingContext2D, label: MapLabel, theme: MapTheme): void {
+export function drawLabel(ctx: CanvasRenderingContext2D, label: MapLabel, theme: MapTheme, zoom?: number): void {
   const g = labelGeometry(label, theme);
   if (!g.glyphs.length) return;
   ctx.save();
   ctx.translate(label.x, label.y);
   if (label.rotation) ctx.rotate(label.rotation);
+  const k = labelBoost(g.size, zoom);
+  if (k !== 1) ctx.scale(k, k);
   ctx.font = g.font;
   ctx.textBaseline = 'alphabetic';
   ctx.lineJoin = 'round';

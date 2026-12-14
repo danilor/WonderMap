@@ -10,6 +10,7 @@ export default definePathStyle({
   minWidth: 1.5,
   maxWidth: 8,
   order: 40,
+  maps: ['world'],
   blurb: 'Dash-dot political border with a soft glow',
   draw({ ctx, points, widths, theme }) {
     const w = widths[Math.floor(widths.length / 2)] ?? 3;

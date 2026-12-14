@@ -55,6 +55,17 @@ describe('frameOf', () => {
     expect(f.rotateHandle).not.toBeNull();
   });
 
+  it('wraps a label as large as it is drawn when the map is zoomed out', () => {
+    const theme = getTheme(doc.themeId);
+    const name = doc.labels[0]!;
+    const plain = labelBounds(name, theme);
+    const f = frameOf(doc, { kind: 'label', id: 'name' }, 8)!; // 1 CSS px = 8 map px: 12.5% zoom
+    expect(f.bounds).toEqual(labelBounds(name, theme, 1 / 8));
+    expect(f.bounds.x1 - f.bounds.x0).toBeGreaterThan(plain.x1 - plain.x0);
+    expect(f.scaleHandle).toEqual([f.bounds.x1, f.bounds.y1]);
+    expect(f.pivot).toEqual([1200, 300]);
+  });
+
   it('gives a path its control points to drag and no scale or rotate handle', () => {
     const f = frameOf(doc, { kind: 'path', id: 'road' }, 1)!;
     expect(f.nodes).toEqual([[100, 900], [400, 950], [700, 900]]);

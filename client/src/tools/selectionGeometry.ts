@@ -1,5 +1,3 @@
-import { getTheme } from '@wondermap/illustrations';
-import { labelBounds } from '../engine/labels';
 import { boundsOfItem } from '../engine/picking';
 import { defOf } from '../engine/symbols';
 import type { ItemRef, MapDocument, Point, Rect } from '../model/types';
@@ -24,8 +22,9 @@ export const ROTATE_OFFSET = 26;
 /** CSS px: how close the pointer has to be to grab a handle. */
 export const HANDLE_RADIUS = 9;
 
+/** `px` is map px per CSS px (1 / zoom). It also tells how large a name is drawn, so the box wraps what you see. */
 export function frameOf(doc: MapDocument, ref: ItemRef, px: number): SelectionFrame | null {
-  const bounds = boundsOfItem(doc, ref);
+  const bounds = boundsOfItem(doc, ref, 1 / px);
   if (!bounds) return null;
   const top: Point = [(bounds.x0 + bounds.x1) / 2, bounds.y0 - ROTATE_OFFSET * px];
   const corner: Point = [bounds.x1, bounds.y1];
@@ -39,7 +38,7 @@ export function frameOf(doc: MapDocument, ref: ItemRef, px: number): SelectionFr
     case 'label': {
       const l = doc.labels.find((item) => item.id === ref.id);
       if (!l) return null;
-      return { ref, bounds: labelBounds(l, getTheme(doc.themeId)), pivot: [l.x, l.y], scaleHandle: corner, rotateHandle: top, nodes: null };
+      return { ref, bounds, pivot: [l.x, l.y], scaleHandle: corner, rotateHandle: top, nodes: null };
     }
     case 'path': {
       const p = doc.paths.find((item) => item.id === ref.id);

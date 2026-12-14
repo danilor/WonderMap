@@ -26,10 +26,16 @@ editor's library automatically. Finish with `npm run assets`, which redraws the 
 | `parts/*.ts` | Shared drawing parts reused by many symbols (`drawPeak`, `drawRoundTree`, `drawHouse`…) | – (helpers) |
 | `kit/*.ts` | The drawing toolkit: rng, noise, colors, shapes, draw helpers, textures | – (helpers) |
 | `catalog.ts` | Auto-discovers and validates everything above. **Do not edit to add art.** | – |
+| `themeCatalog.ts` | The same for `themes/` and `frames/` alone. `catalog.ts` re-exports it; the title screen imports it directly (`@wondermap/illustrations/themes`) so it can open without loading any symbol | – |
+| `collect.ts` | The small helper both catalogs use to turn a folder's modules into a list | – |
 | `tests/` | Smoke tests that draw every symbol with a fake canvas | – |
 
 `catalog.ts` uses Vite's `import.meta.glob`, so files are found by folder. A file without a default
 export is treated as a helper and ignored (that is why `parts/` is outside the globbed folders).
+Importing the catalog runs every symbol file, which is most of the app's JavaScript, so the app imports it only where
+art is drawn (the studio and the gallery). Code that needs just a theme or the fonts imports the smaller
+`@wondermap/illustrations/themes` or `@wondermap/illustrations/fonts` entry point; `client/src/startup.test.ts` fails
+if something the title screen loads reaches the main one.
 
 ## The rules (read once)
 

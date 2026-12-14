@@ -2,18 +2,20 @@ import { useMemo, useState } from 'react';
 import { fontList, getTheme, labelStyleById, labelStyles, pathStyleById, pathStyles, symbolById } from '@wondermap/illustrations';
 import { Slider } from '../../components/Slider';
 import { duplicateItems, refsOf, removeItems, reorderItems, updateLabels, updatePaths, updateSymbols } from '../../model/ops';
-import type { MapLabel, MapPath, MapSymbol } from '../../model/types';
+import type { MapLabel, MapPath, MapSymbol, Rect } from '../../model/types';
 import { useEditor } from '../../store/editorStore';
 import { burstEdit, flushBurst } from '../burst';
+import { useBoxReport } from '../useBoxReport';
 
 const DEG = 180 / Math.PI;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-/** Floating card with the properties of whatever is selected. Only shown while something is selected. */
-export function Inspector() {
+/** Floating card with the properties of whatever is selected. Only shown while something is selected; `onBox` hears where it sits. */
+export function Inspector({ onBox }: { onBox(box: Rect | null): void }) {
   const selection = useEditor((s) => s.selection);
   const tool = useEditor((s) => s.tool);
   const doc = useEditor((s) => s.doc);
+  const reportBox = useBoxReport(onBox);
 
   const picked = useMemo(() => {
     const ids = new Set(selection.map((r) => r.id));
@@ -56,7 +58,7 @@ export function Inspector() {
   };
 
   return (
-    <aside className="inspector" data-map-chrome data-testid="inspector" aria-label="Selection properties">
+    <aside ref={reportBox} className="inspector" data-map-chrome data-testid="inspector" aria-label="Selection properties">
       <div className="inspector-head">
         <i className="bi bi-sliders" />
         <h3>{title}</h3>

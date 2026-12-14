@@ -89,3 +89,15 @@ test('tells you when the server cannot be reached', async ({ page, errors }) => 
   await page.goto('/#/');
   await expect(page.getByTestId('offline')).toBeVisible();
 });
+
+test('shows a way back when the studio cannot be downloaded', async ({ page, errors }) => {
+  // The studio is a file of its own that loads when a map is opened, so a lost connection can strike there.
+  errors.allow(/Failed to load resource|Failed to fetch dynamically imported module/);
+  await page.route('**/EditorPage*', (route) => route.abort());
+  await page.goto('/#/editor/any-map');
+
+  const failure = page.getByTestId('page-failed');
+  await expect(failure).toBeVisible();
+  await failure.getByRole('link', { name: 'My maps' }).click();
+  await expect(page.getByTestId('home')).toBeVisible();
+});

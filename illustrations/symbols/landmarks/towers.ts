@@ -58,12 +58,21 @@ function pad(st: Stage, R = 20, color = '#8ea05f', alpha = 0.5, cu = 0, cv = 0):
   addGround(st, ringPoints(cu, cv, R, 9, st.rand.range(0, 1)), color, alpha);
 }
 
+const FLAGSTONE = '#a9a6b8';
+/** A dark, cool green that sits as well on snow and sand as on grass. */
+const SHRUB = '#4f7a58';
+
+/** Weathered flagstones to stand on: neutral grey, so the tower looks right on snow and sand as well as on grass. */
+function flagstones(st: Stage, R: number, cu = 0, cv = 0): void {
+  pad(st, R, FLAGSTONE, 0.9, cu, cv);
+}
+
 /* ------------------------------------------------------------------------------------ */
 /* Wizard tower                                                                          */
 /* ------------------------------------------------------------------------------------ */
 
 function wizardClassic(st: Stage): void {
-  pad(st, 22);
+  flagstones(st, 22);
   const stone = '#bdb6cc';
   stack(st, 0, 0, [
     { r: 12, h: 26, stone, slits: 2 },
@@ -71,13 +80,12 @@ function wizardClassic(st: Stage): void {
     { r: 13.2, h: 12, stone: '#b3accb', windows: 3, glow: '#ffd27a', top: 'cone', roof: '#5a4a94', roofH: 32, flag: '#e8c34a' },
   ]);
   addRocks(st, 15, -8, 3, 5);
-  addBush(st, -14, -6, 4.4, '#6f9a4c');
-  addBush(st, 10, 14, 3.8, '#7aa04c');
-  addTufts(st, 4, -14, 4, 8);
+  addRocks(st, -16, 6, 2, 4, '#9a97ad');
+  addBush(st, -14, -6, 4.4, SHRUB);
 }
 
 function wizardTwin(st: Stage): void {
-  pad(st, 26, '#8ea05f', 0.5, 0, 10);
+  flagstones(st, 26, 0, 10);
   const stone = '#b9b7cf';
   stack(st, 0, 0, [
     { r: 8.6, h: 52, stone, windows: 1, slits: 2, top: 'cone', roof: '#3f6fb0', roofH: 32, flag: '#e8c34a' },
@@ -87,12 +95,11 @@ function wizardTwin(st: Stage): void {
   ]);
   addBox(raised(st, 26), { u: -2.4, v: 6.5, a: 4.8, b: 10, h: 7, stone: '#b6b2cc', plain: true, windows: false, roof: { kind: 'gable', ridge: 'v', color: '#7a4aa0', h: 3.4 }, noShadow: true, bias: -2 });
   addRocks(st, 12, 4, 3, 5);
-  addBush(st, -12, 8, 4.2, '#6f9a4c');
-  addBush(st, 10, 30, 3.8, '#7aa04c');
+  addBush(st, -12, 8, 4.2, SHRUB);
 }
 
 function wizardCrystal(st: Stage): void {
-  pad(st, 22, '#7f9a62', 0.5);
+  flagstones(st, 22);
   const top = stack(st, 0, 0, [
     { r: 11.5, h: 30, stone: '#7a7694', slits: 2 },
     { r: 8.6, h: 34, stone: '#8a86a6', windows: 2, glow: '#9ee8ff' },
@@ -141,8 +148,8 @@ function wizardCrystal(st: Stage): void {
     ctx.restore();
   });
   addRocks(st, 14, -8, 3, 5, '#8a86a6');
-  addBush(st, -13, -4, 4, '#5f8a52');
-  addTufts(st, 6, 14, 4, 8, '#6b9a55');
+  addRocks(st, -15, 8, 2, 4, '#8a86a6');
+  addBush(st, -13, -4, 4, SHRUB);
 }
 
 /* ------------------------------------------------------------------------------------ */

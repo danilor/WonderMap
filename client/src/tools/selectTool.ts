@@ -1,3 +1,4 @@
+import { labelBoost } from '../engine/labelBoost';
 import { boundsOfItem, pickAt, pickInRect } from '../engine/picking';
 import { pathGeometry } from '../engine/paths';
 import { duplicateItems, moveItems, refsOf, removeItems, reorderItems, updateLabels, updatePaths, updateSymbols } from '../model/ops';
@@ -36,9 +37,9 @@ export function createSelectTool(): Tool {
     ...doc.labels.map((l): ItemRef => ({ kind: 'label', id: l.id })),
   ];
 
-  const startHandleGesture = (p: { x: number; y: number }, ref: ItemRef, hit: ReturnType<typeof hitHandle>): boolean => {
+  const startHandleGesture = (p: { x: number; y: number; px: number }, ref: ItemRef, hit: ReturnType<typeof hitHandle>): boolean => {
     const s = useEditor.getState();
-    const frame = frameOf(s.doc, ref, 1);
+    const frame = frameOf(s.doc, ref, p.px);
     if (!frame || !hit) return false;
     const base = s.doc;
     if (hit.kind === 'node') {
@@ -57,7 +58,8 @@ export function createSelectTool(): Tool {
         base,
         pivot: frame.pivot,
         startDist: Math.max(8, Math.hypot(handlePos[0] - frame.pivot[0], handlePos[1] - frame.pivot[1])),
-        startValue: 'size' in item ? item.size : (item as { scale: number }).scale,
+        // A name that is enlarged while zoomed out is scaled from the size it is drawn at, so the box follows the pointer.
+        startValue: 'size' in item ? item.size * labelBoost(item.size, 1 / p.px) : (item as { scale: number }).scale,
       };
     } else {
       gesture = {
@@ -84,7 +86,7 @@ export function createSelectTool(): Tool {
         return;
       }
     }
-    hover = pickAt(doc, x, y, 4 * px);
+    hover = pickAt(doc, x, y, 4 * px, undefined, 1 / px);
     if (hover) cursorName = 'move';
   };
 
@@ -114,7 +116,7 @@ export function createSelectTool(): Tool {
         if (hit && startHandleGesture(p, selection[0]!, hit)) return;
       }
 
-      const picked = pickAt(doc, p.x, p.y, 4 * p.px);
+      const picked = pickAt(doc, p.x, p.y, 4 * p.px, undefined, 1 / p.px);
       if (!picked) {
         if (!p.shift) s.select([]);
         gesture = { kind: 'marquee', start: [p.x, p.y], current: [p.x, p.y], additive: p.shift, keep: p.shift ? selection : [] };
@@ -194,7 +196,7 @@ export function createSelectTool(): Tool {
       invalidateOverlay();
     },
 
-    up() {
+    up(p) {
       const g = gesture;
       gesture = null;
       if (!g) return;
@@ -207,7 +209,7 @@ export function createSelectTool(): Tool {
           y1: Math.max(g.start[1], g.current[1]),
         };
         if (rect.x1 - rect.x0 > 2 || rect.y1 - rect.y0 > 2) {
-          const found = pickInRect(s.doc, rect);
+          const found = pickInRect(s.doc, rect, undefined, 1 / p.px);
           const seen = new Set(g.keep.map((r) => r.id));
           s.select([...g.keep, ...found.filter((r) => !seen.has(r.id))]);
         }
@@ -219,7 +221,7 @@ export function createSelectTool(): Tool {
 
     doubleClick(p) {
       const s = useEditor.getState();
-      const hit = pickAt(s.doc, p.x, p.y, 4 * p.px);
+      const hit = pickAt(s.doc, p.x, p.y, 4 * p.px, undefined, 1 / p.px);
       if (!hit) return;
       if (hit.kind === 'label') {
         const label = s.doc.labels.find((l) => l.id === hit.id);
@@ -300,7 +302,7 @@ export function createSelectTool(): Tool {
       const px = 1 / zoom;
 
       if (hover && !gesture && !selection.some((r) => r.id === hover!.id)) {
-        const b = boundsOfItem(doc, hover);
+        const b = boundsOfItem(doc, hover, zoom);
         if (b) dashedRect(ctx, b.x0, b.y0, b.x1, b.y1, zoom, 'rgba(255,255,255,0.75)');
       }
 
@@ -320,7 +322,7 @@ export function createSelectTool(): Tool {
           ctx.restore();
           continue;
         }
-        const b = boundsOfItem(doc, ref);
+        const b = boundsOfItem(doc, ref, zoom);
         if (b) dashedRect(ctx, b.x0, b.y0, b.x1, b.y1, zoom, '#ffd36b');
       }
 

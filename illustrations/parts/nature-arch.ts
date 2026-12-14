@@ -36,6 +36,10 @@ export interface ArchOptions {
   rand: Rng;
 }
 
+/** Ink around the silhouette and around the openings: thin enough to leave the strata as the star of the picture. */
+const OUTLINE = 1.9;
+const OPENING_EDGE = 1.4;
+
 /** A dome from the left foot to the right foot. */
 function dome(cx: number, gy: number, hw: number, h: number, p: number, n: number): Vec2[] {
   const out: Vec2[] = [];
@@ -93,7 +97,7 @@ export function drawArch(ctx: Ctx2D, o: ArchOptions): void {
     return hole.sill === undefined ? [...arc, [hole.cx + hole.hw, gy + 6], [hole.cx - hole.hw, gy + 6]] : arc;
   };
 
-  for (const poly of [topStrip, facade]) shape(ctx, poly, { fill: ink, stroke: ink, width: 2.8 });
+  for (const poly of [topStrip, facade]) shape(ctx, poly, { fill: ink, stroke: ink, width: OUTLINE });
 
   // Top surface.
   const topTop = Math.min(...lift.map((pt) => pt[1]));
@@ -170,7 +174,7 @@ export function drawArch(ctx: Ctx2D, o: ArchOptions): void {
     ctx.globalCompositeOperation = 'destination-out';
     shape(ctx, holeCut(hole), { fill: '#000', stroke: '#000', width: 1.2 });
     ctx.restore();
-    shape(ctx, holeArc(hole), { stroke: ink, width: 2.4, closed: hole.sill !== undefined, smooth: true, join: 'round' });
+    shape(ctx, holeArc(hole), { stroke: ink, width: OPENING_EDGE, closed: hole.sill !== undefined, smooth: true, join: 'round' });
   }
 
   // The shadow goes behind everything drawn so far, so that it also shows through the openings.

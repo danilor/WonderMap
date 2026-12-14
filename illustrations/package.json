@@ -8,7 +8,9 @@
   "types": "./index.ts",
   "exports": {
     ".": "./index.ts",
-    "./kit": "./kit/index.ts"
+    "./kit": "./kit/index.ts",
+    "./themes": "./themeCatalog.ts",
+    "./fonts": "./fonts/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

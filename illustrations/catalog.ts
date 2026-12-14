@@ -1,6 +1,8 @@
 import { categories as categoryList } from './categories';
+import { collect } from './collect';
+import type { Exports } from './collect';
 import { fonts } from './fonts';
-import type { BrushDef, CategoryDef, FontDef, FrameDef, LabelStyleDef, MapTheme, PathStyleDef, SymbolDef, TerrainDef } from './kit/types';
+import type { BrushDef, CategoryDef, FontDef, LabelStyleDef, MapKind, PathStyleDef, SymbolDef, TerrainDef } from './kit/types';
 
 /**
  * The catalog discovers every art file automatically (Vite `import.meta.glob`).
@@ -11,35 +13,15 @@ import type { BrushDef, CategoryDef, FontDef, FrameDef, LabelStyleDef, MapTheme,
  *   brushes/*.ts              default export: BrushDef | BrushDef[]
  *   paths/*.ts                default export: PathStyleDef
  *   labels/*.ts               default export: LabelStyleDef[]
- *   themes/*.ts               default export: MapTheme
- *   frames/*.ts               default export: FrameDef
+ *   themes/*.ts               default export: MapTheme       (found by themeCatalog.ts, re-exported below)
+ *   frames/*.ts               default export: FrameDef       (found by themeCatalog.ts, re-exported below)
  */
-
-type Exports<T> = T | readonly T[] | undefined;
-
-function collect<T extends { id: string }>(modules: Record<string, Exports<T>>, kind: string): T[] {
-  const out: T[] = [];
-  const seen = new Set<string>();
-  for (const path of Object.keys(modules).sort()) {
-    const exported = modules[path];
-    if (exported === undefined) continue; // helper file without a default export
-    const defs = (Array.isArray(exported) ? exported : [exported]) as T[];
-    for (const def of defs) {
-      if (seen.has(def.id)) throw new Error(`Duplicate ${kind} id "${def.id}" (found again in ${path})`);
-      seen.add(def.id);
-      out.push(def);
-    }
-  }
-  return out;
-}
 
 const symbolModules = import.meta.glob<Exports<SymbolDef>>(['./symbols/**/*.ts', '!./**/*.test.ts'], { eager: true, import: 'default' });
 const terrainModules = import.meta.glob<Exports<TerrainDef>>(['./terrain/*.ts', '!./**/*.test.ts'], { eager: true, import: 'default' });
 const brushModules = import.meta.glob<Exports<BrushDef>>(['./brushes/*.ts', '!./**/*.test.ts'], { eager: true, import: 'default' });
 const pathModules = import.meta.glob<Exports<PathStyleDef>>(['./paths/*.ts', '!./**/*.test.ts'], { eager: true, import: 'default' });
 const labelModules = import.meta.glob<Exports<LabelStyleDef>>(['./labels/*.ts', '!./**/*.test.ts'], { eager: true, import: 'default' });
-const themeModules = import.meta.glob<Exports<MapTheme>>(['./themes/*.ts', '!./**/*.test.ts'], { eager: true, import: 'default' });
-const frameModules = import.meta.glob<Exports<FrameDef>>(['./frames/*.ts', '!./**/*.test.ts'], { eager: true, import: 'default' });
 
 /* ------------------------------------------------------------------------------------ */
 /* Resolved definitions (all optional fields filled in)                                 */
@@ -48,11 +30,17 @@ const frameModules = import.meta.glob<Exports<FrameDef>>(['./frames/*.ts', '!./*
 export type ResolvedSymbol = Required<SymbolDef>;
 export type ResolvedTerrain = Required<TerrainDef>;
 export type ResolvedBrush = Required<BrushDef>;
-export type ResolvedPathStyle = Required<PathStyleDef>;
+export type ResolvedPathStyle = Required<Omit<PathStyleDef, 'under'>> & Pick<PathStyleDef, 'under'>;
 export type ResolvedLabelStyle = Required<LabelStyleDef>;
+export type ResolvedCategory = Omit<CategoryDef, 'maps'> & { maps: readonly MapKind[] };
 
-export const categories: readonly CategoryDef[] = [...categoryList].sort((a, b) => a.order - b.order);
-export const categoryById: ReadonlyMap<string, CategoryDef> = new Map(categories.map((c) => [c.id, c]));
+/** Every kind of map there is. Art that does not say `maps` is offered on all of them. */
+export const MAP_KINDS: readonly MapKind[] = ['world', 'town'];
+
+export const categories: readonly ResolvedCategory[] = [...categoryList]
+  .map<ResolvedCategory>((c) => ({ ...c, maps: c.maps ?? MAP_KINDS }))
+  .sort((a, b) => a.order - b.order);
+export const categoryById: ReadonlyMap<string, ResolvedCategory> = new Map(categories.map((c) => [c.id, c]));
 
 export const symbols: readonly ResolvedSymbol[] = collect<SymbolDef>(symbolModules, 'symbol')
   .map<ResolvedSymbol>((s) => {
@@ -76,21 +64,17 @@ export const symbolById: ReadonlyMap<string, ResolvedSymbol> = new Map(symbols.m
 export const terrains: readonly ResolvedTerrain[] = collect<TerrainDef>(terrainModules, 'terrain')
   .map<ResolvedTerrain>((t) => {
     const group = t.group ?? 'land';
-    return { ...t, tileSize: t.tileSize ?? 256, blurb: t.blurb ?? '', group, beach: t.beach ?? (group === 'land' || group === 'dry') };
+    return { ...t, tileSize: t.tileSize ?? 256, blurb: t.blurb ?? '', group, beach: t.beach ?? (group === 'land' || group === 'dry'), maps: t.maps ?? MAP_KINDS };
   })
   .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
 // A map stores one byte per terrain cell: 0 is the sea and 1..250 index the map's own list of terrain ids.
 if (terrains.length > 250) throw new Error('At most 250 terrains are supported');
 export const terrainById: ReadonlyMap<string, ResolvedTerrain> = new Map(terrains.map((t) => [t.id, t]));
 
-export const themes: readonly MapTheme[] = collect<MapTheme>(themeModules, 'theme');
-export const themeById: ReadonlyMap<string, MapTheme> = new Map(themes.map((t) => [t.id, t]));
-
-export const frames: readonly FrameDef[] = collect<FrameDef>(frameModules, 'frame');
-export const frameById: ReadonlyMap<string, FrameDef> = new Map(frames.map((f) => [f.id, f]));
+export { DEFAULT_THEME_ID, frameById, frames, getFrame, getTheme, themeById, themes } from './themeCatalog';
 
 export const pathStyles: readonly ResolvedPathStyle[] = collect<PathStyleDef>(pathModules, 'path style')
-  .map<ResolvedPathStyle>((p) => ({ ...p, taper: p.taper ?? false, order: p.order ?? 100, blurb: p.blurb ?? '' }))
+  .map<ResolvedPathStyle>((p) => ({ ...p, taper: p.taper ?? false, straight: p.straight ?? false, order: p.order ?? 100, blurb: p.blurb ?? '', maps: p.maps ?? MAP_KINDS, piece: p.piece ?? 0, rise: p.rise ?? 0 }))
   .sort((a, b) => a.order - b.order);
 export const pathStyleById: ReadonlyMap<string, ResolvedPathStyle> = new Map(pathStyles.map((p) => [p.id, p]));
 
@@ -117,23 +101,24 @@ for (const b of brushes) {
     if (!symbolById.has(item.symbol)) throw new Error(`Brush "${b.id}" references unknown symbol "${item.symbol}"`);
   }
 }
-for (const t of themes) {
-  if (!frameById.has(t.frame)) throw new Error(`Theme "${t.id}" references unknown frame "${t.frame}"`);
+
+function checkMaps(what: string, id: string, maps: readonly MapKind[]): void {
+  if (maps.length === 0) throw new Error(`${what} "${id}" lists no map kind in \`maps\``);
+  for (const kind of maps) {
+    if (!MAP_KINDS.includes(kind)) throw new Error(`${what} "${id}" lists unknown map kind "${kind}" (known: ${MAP_KINDS.join(', ')})`);
+  }
+}
+for (const c of categories) checkMaps('Category', c.id, c.maps);
+for (const t of terrains) checkMaps('Terrain', t.id, t.maps);
+for (const p of pathStyles) {
+  checkMaps('Path style', p.id, p.maps);
+  if (p.piece < 0 || p.rise < 0) throw new Error(`Path style "${p.id}" needs a positive piece and rise (or none)`);
+  if (p.piece > 0 && p.piece < 20) throw new Error(`Path style "${p.id}": pieces shorter than 20 px would make a path too slow to draw`);
 }
 
 /* ------------------------------------------------------------------------------------ */
 /* Lookups                                                                              */
 /* ------------------------------------------------------------------------------------ */
-
-export const DEFAULT_THEME_ID = 'wonder';
-
-export function getTheme(id: string | undefined): MapTheme {
-  return (id ? themeById.get(id) : undefined) ?? themeById.get(DEFAULT_THEME_ID) ?? themes[0]!;
-}
-
-export function getFrame(id: string | undefined): FrameDef {
-  return (id ? frameById.get(id) : undefined) ?? frameById.get('none') ?? frames[0]!;
-}
 
 export function symbolsInCategory(categoryId: string): ResolvedSymbol[] {
   return symbols.filter((s) => s.category === categoryId);
@@ -141,4 +126,35 @@ export function symbolsInCategory(categoryId: string): ResolvedSymbol[] {
 
 export function brushesInCategory(categoryId: string): ResolvedBrush[] {
   return brushes.filter((b) => b.category === categoryId);
+}
+
+/* ------------------------------------------------------------------------------------ */
+/* What each kind of map offers                                                         */
+/* ------------------------------------------------------------------------------------ */
+
+/** The art a kind of map offers in its palettes, in library order. The catalog above lists everything; the editor asks here. */
+export interface KindCatalog {
+  categories: readonly ResolvedCategory[];
+  symbols: readonly ResolvedSymbol[];
+  brushes: readonly ResolvedBrush[];
+  terrains: readonly ResolvedTerrain[];
+  pathStyles: readonly ResolvedPathStyle[];
+}
+
+function buildKindCatalog(kind: MapKind): KindCatalog {
+  const offered = categories.filter((c) => c.maps.includes(kind));
+  const ids = new Set(offered.map((c) => c.id));
+  return {
+    categories: offered,
+    symbols: symbols.filter((s) => ids.has(s.category)),
+    brushes: brushes.filter((b) => ids.has(b.category)),
+    terrains: terrains.filter((t) => t.maps.includes(kind)),
+    pathStyles: pathStyles.filter((p) => p.maps.includes(kind)),
+  };
+}
+
+const kindCatalogs = new Map<MapKind, KindCatalog>(MAP_KINDS.map((kind) => [kind, buildKindCatalog(kind)]));
+
+export function catalogFor(kind: MapKind): KindCatalog {
+  return kindCatalogs.get(kind) ?? kindCatalogs.get('world')!;
 }

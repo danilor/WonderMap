@@ -27,7 +27,9 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    chunkSizeWarningLimit: 1500,
+    // The art and the renderer are one chunk on purpose: the studio, the gallery and map imports all need them, and the
+    // art registers itself by folder. The library page loads without it, so only that page needs to stay small.
+    chunkSizeWarningLimit: 2000,
   },
   test: {
     environment: 'node',

@@ -10,6 +10,12 @@
 
 export type Vec2 = readonly [x: number, y: number];
 
+/**
+ * The kinds of map the editor knows. A world map is painted from far above; a town map zooms into one settlement
+ * (houses, streets, markets…). Categories, terrains and path styles say which kinds offer them (`maps`).
+ */
+export type MapKind = 'world' | 'town';
+
 /** Canvas context every illustration draws with. */
 export type Ctx2D = CanvasRenderingContext2D;
 
@@ -87,6 +93,8 @@ export interface CategoryDef {
   blurb?: string;
   /** Layer used by the symbols of this category that do not name one. Default `'object'`. */
   layer?: SymbolLayer;
+  /** The kinds of map whose library offers this category (its brushes follow). Default: every kind. */
+  maps?: readonly MapKind[];
 }
 
 /** Context passed to a terrain texture painter: draw ONE seamless tile covering `[0,size]^2`. */
@@ -123,6 +131,8 @@ export interface TerrainDef {
   group?: 'land' | 'cold' | 'dry' | 'wet';
   /** Gets a sandy beach rim where it meets the sea (when the map has beaches on). Default: groups `land` and `dry`. */
   beach?: boolean;
+  /** The kinds of map whose palette offers this terrain. Default: every kind. */
+  maps?: readonly MapKind[];
 }
 
 export interface ColorGrade {
@@ -187,8 +197,27 @@ export interface PathStyleDef {
   maxWidth: number;
   /** Width grows from source to mouth (rivers). */
   taper?: boolean;
+  /** Keep the corners the user drew instead of smoothing them into curves (walls, fences). */
+  straight?: boolean;
   order?: number;
   blurb?: string;
+  /** The kinds of map whose path tool offers this style. Default: every kind. */
+  maps?: readonly MapKind[];
+  /**
+   * Makes the style *upright* (walls, fences, hedges): something that stands on the ground and rises above the line.
+   * The map cuts the path into pieces about this long (map px) and draws every piece in depth order together with the
+   * symbols, so a house behind a wall is hidden by it and a house in front of it covers it. `draw` is then called once
+   * per piece, with `piece` set. Flat styles (rivers, roads, streets) leave this out and are drawn whole, under the symbols.
+   */
+  piece?: number;
+  /** How far an upright style reaches above its line (map px), so the map can tell which pieces are in view. */
+  rise?: number;
+  /**
+   * Optional first pass. The map calls it for every path before it draws any path with `draw`, so streets that cross or
+   * join merge into one junction: paint edges, kerbs and shadows here and only the surface in `draw`.
+   * Upright styles (`piece`) do not use it.
+   */
+  under?(p: PathDrawContext): void;
   /**
    * Draw the already-smoothed polyline. `widths[i]` is the half-resolved width at `points[i]`.
    * The context is in map space (1 unit = 1 map px, times the render scale already applied).
@@ -196,14 +225,44 @@ export interface PathStyleDef {
   draw(p: PathDrawContext): void;
 }
 
+/** Where one piece of an upright path style sits on its path. Distances are along the line, in map px. */
+export interface PathPieceInfo {
+  /**
+   * Distance along the whole path of the piece's first point. Add the distance walked along the piece to it to keep
+   * patterns (stones, posts, merlons) continuous across pieces.
+   */
+  offset: number;
+  /** Length of the piece's points. Neighbouring pieces overlap by a pixel or two so no seam shows between them. */
+  length: number;
+  /**
+   * The stretch of the path that belongs to this piece, as distances along the whole path (`offset <= start < end`).
+   * Pieces overlap at their ends, but their stretches do not: draw each separate feature (merlon, post, stone) in
+   * the piece whose stretch holds its start, and it is drawn exactly once.
+   */
+  start: number;
+  end: number;
+  /** Length of the whole path. */
+  total: number;
+  /** Draw the end of the wall/fence only on the first and last piece. */
+  first: boolean;
+  last: boolean;
+}
+
 export interface PathDrawContext {
   ctx: Ctx2D;
   points: readonly Vec2[];
   widths: readonly number[];
   theme: MapTheme;
+  /**
+   * Seeded generator. For an upright style every piece gets the same one, so draw each feature (stone, post, merlon)
+   * with `rand.fork(n)`, where `n` comes from its distance along the path: the look then does not depend on where the
+   * path was cut.
+   */
   rand: Rng;
   /** Render scale (map px → bitmap px). Use it to keep hairlines visible when zoomed out. */
   scale: number;
+  /** Set when the style is upright: `points` and `widths` then hold just this piece of the path. */
+  piece?: PathPieceInfo;
 }
 
 export interface BrushItem {

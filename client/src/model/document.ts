@@ -1,4 +1,4 @@
-import { getTheme } from '@wondermap/illustrations';
+import { getTheme } from '@wondermap/illustrations/themes';
 import { createTerrainLayer, decodeRle, encodeRle, expandTerrainLayer, compactTerrainIds } from './terrainLayer';
 import {
   CELL,
@@ -6,7 +6,9 @@ import {
   LIMITS,
   SCHEMA_VERSION,
   type MapDocument,
+  type MapKind,
   type MapLabel,
+  type MapParent,
   type MapPath,
   type MapSettings,
   type MapSymbol,
@@ -28,6 +30,8 @@ export function snapSize(value: number): number {
 export interface NewDocumentOptions {
   id?: string;
   name?: string;
+  kind?: MapKind;
+  parent?: MapParent;
   width?: number;
   height?: number;
   themeId?: string;
@@ -39,12 +43,14 @@ export function createDocument(o: NewDocumentOptions = {}): MapDocument {
   const width = snapSize(clamp(o.width ?? 3200, LIMITS.minSize, LIMITS.maxSize));
   const height = snapSize(clamp(o.height ?? 2000, LIMITS.minSize, LIMITS.maxSize));
   const theme = getTheme(o.themeId);
+  const kind = o.kind ?? 'world';
   const now = new Date().toISOString();
   return {
     schema: SCHEMA_VERSION,
     id: o.id ?? makeId(),
-    name: o.name?.trim() || 'Untitled World',
-    kind: 'world',
+    name: o.name?.trim() || defaultName(kind),
+    kind,
+    ...(o.parent && kind === 'town' ? { parent: { ...o.parent } } : {}),
     width,
     height,
     themeId: theme.id,
@@ -59,6 +65,8 @@ export function createDocument(o: NewDocumentOptions = {}): MapDocument {
     updatedAt: now,
   };
 }
+
+const defaultName = (kind: MapKind) => (kind === 'town' ? 'Untitled Town' : 'Untitled World');
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -159,11 +167,14 @@ export function parseDocument(raw: unknown): MapDocument {
   };
 
   const now = new Date().toISOString();
+  const kind: MapKind = raw.kind === 'town' ? 'town' : 'world';
+  const parent = kind === 'town' ? parseParent(raw.parent) : undefined;
   return {
     schema: SCHEMA_VERSION,
     id: str(raw.id, '') || makeId(),
-    name: str(raw.name, 'Untitled World').slice(0, 120) || 'Untitled World',
-    kind: 'world',
+    name: str(raw.name, defaultName(kind)).slice(0, 120) || defaultName(kind),
+    kind,
+    ...(parent ? { parent } : {}),
     width,
     height,
     themeId: theme.id,
@@ -179,8 +190,19 @@ export function parseDocument(raw: unknown): MapDocument {
   };
 }
 
+/** Same rule as the server's file names: a link or a parent must be usable as a map id. */
+const MAP_ID = /^[a-zA-Z0-9_-]{8,64}$/;
+const mapIdOf = (v: unknown): string | null => (typeof v === 'string' && MAP_ID.test(v) ? v : null);
+
+function parseParent(v: unknown): MapParent | undefined {
+  if (!isObj(v)) return undefined;
+  const mapId = mapIdOf(v.mapId);
+  return mapId && typeof v.symbolId === 'string' && v.symbolId ? { mapId, symbolId: v.symbolId.slice(0, 64) } : undefined;
+}
+
 function parseSymbol(o: Obj): MapSymbol | null {
   if (typeof o.asset !== 'string') return null;
+  const link = mapIdOf(o.link);
   return {
     id: str(o.id, '') || makeId(),
     asset: o.asset,
@@ -190,6 +212,7 @@ function parseSymbol(o: Obj): MapSymbol | null {
     rotation: num(o.rotation, 0),
     flip: bool(o.flip, false),
     variant: Math.max(0, Math.floor(num(o.variant, 0))),
+    ...(link ? { link } : {}),
   };
 }
 

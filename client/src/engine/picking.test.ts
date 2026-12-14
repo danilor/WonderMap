@@ -116,6 +116,46 @@ describe('pickInRect (marquee)', () => {
   });
 });
 
+describe('names enlarged while zoomed out', () => {
+  const doc = world();
+  const ZOOM = 0.3; // a 30 px name is 9 px on screen, so it is drawn a third larger
+  const faraway = { kind: 'label', id: 'faraway' } as const;
+  // The text of a name is measured with the stubbed canvas, which is only there once the tests run.
+  const reach = () => {
+    const label = doc.labels.find((l) => l.id === 'faraway')!;
+    const plain = labelBounds(label, theme);
+    const boosted = labelBounds(label, theme, ZOOM);
+    return { plain, boosted, justOutside: (plain.x1 + boosted.x1) / 2 };
+  };
+
+  it('is picked, boxed and marquee-selected where the enlarged name is drawn', () => {
+    const { plain, boosted, justOutside } = reach();
+    expect(boosted.x1).toBeGreaterThan(plain.x1);
+    expect(pickAt(doc, justOutside, 1200, 0, ['label'])).toBeNull();
+    expect(pickAt(doc, justOutside, 1200, 0, ['label'], ZOOM)).toEqual(faraway);
+    expect(pickStack(doc, justOutside, 1200, 0, ['label'], ZOOM)).toEqual([faraway]);
+    expect(boundsOfItem(doc, faraway, ZOOM)).toEqual(boosted);
+    expect(boundsOfItems(doc, [faraway], ZOOM)).toEqual(boosted);
+    const marquee = { x0: justOutside, y0: 1100, x1: justOutside + 50, y1: 1300 };
+    expect(pickInRect(doc, marquee, ['label'])).toEqual([]);
+    expect(pickInRect(doc, marquee, ['label'], ZOOM)).toEqual([faraway]);
+  });
+
+  it('is erased where the enlarged name is drawn', () => {
+    const { justOutside } = reach();
+    expect(pickInCircle(doc, justOutside, 1200, 1, ['label'])).toEqual([]);
+    expect(pickInCircle(doc, justOutside, 1200, 1, ['label'], ZOOM)).toEqual([faraway]);
+  });
+
+  it('does not change what symbols and paths pick', () => {
+    const road = { kind: 'path', id: 'road' } as const;
+    const near = { kind: 'symbol', id: 'near' } as const;
+    expect(boundsOfItem(doc, road, ZOOM)).toEqual(boundsOfItem(doc, road));
+    expect(pickAt(doc, 250, 300, 0, ['path'], ZOOM)).toEqual(road);
+    expect(boundsOfItem(doc, near, ZOOM)).toEqual(boundsOfItem(doc, near));
+  });
+});
+
 describe('bounds', () => {
   const doc = world();
 

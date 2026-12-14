@@ -7,11 +7,28 @@ import type { SavePayload } from './validation.ts';
 export interface MapMeta {
   id: string;
   name: string;
+  /** `town` maps zoom into a settlement; everything else (and every file saved before towns existed) is a `world`. */
+  kind: 'world' | 'town';
+  /** The world map a town map was made from, `null` for worlds and standalone towns. */
+  parentId: string | null;
   width: number;
   height: number;
   createdAt: string;
   updatedAt: string;
   thumbnail: string | null;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Fills in what meta files written by older versions do not have. */
+function normalizeMeta(raw: MapMeta): MapMeta {
+  return { ...raw, kind: raw.kind === 'town' ? 'town' : 'world', parentId: isValidId(raw.parentId) ? raw.parentId : null };
+}
+
+/** The id of the world map a saved town map belongs to. */
+function parentIdOf(map: SavePayload['map']): string | null {
+  if (map.kind !== 'town' || !isRecord(map.parent)) return null;
+  return isValidId(map.parent.mapId) ? map.parent.mapId : null;
 }
 
 /**
@@ -55,7 +72,7 @@ export class MapStorage {
       if (!name.endsWith('.meta.json')) continue;
       try {
         const meta = JSON.parse(await readFile(path.join(this.dir, name), 'utf8')) as MapMeta;
-        if (isValidId(meta.id)) metas.push(meta);
+        if (isValidId(meta.id)) metas.push(normalizeMeta(meta));
       } catch {
         // A damaged meta file only hides that map from the list; the map file itself is untouched.
       }
@@ -73,6 +90,11 @@ export class MapStorage {
     }
   }
 
+  /** The library entry of one map, or `null`. */
+  async meta(id: string): Promise<MapMeta | null> {
+    return this.readMeta(id);
+  }
+
   async write(id: string, payload: SavePayload): Promise<MapMeta> {
     return this.exclusive(id, async () => {
       await this.init();
@@ -82,6 +104,8 @@ export class MapStorage {
       const meta: MapMeta = {
         id,
         name: map.name.trim(),
+        kind: map.kind === 'town' ? 'town' : 'world',
+        parentId: parentIdOf(map),
         width: map.width,
         height: map.height,
         createdAt: previous?.createdAt ?? (typeof map.createdAt === 'string' ? map.createdAt : now),
@@ -105,7 +129,7 @@ export class MapStorage {
 
   private async readMeta(id: string): Promise<MapMeta | null> {
     try {
-      return JSON.parse(await readFile(this.file(id, 'meta'), 'utf8')) as MapMeta;
+      return normalizeMeta(JSON.parse(await readFile(this.file(id, 'meta'), 'utf8')) as MapMeta);
     } catch {
       return null;
     }

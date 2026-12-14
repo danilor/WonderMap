@@ -1,4 +1,5 @@
 import { defineSymbol } from '../../kit/define';
+import { drawFin } from '../../parts/nature-fin';
 import { stackTiers, type RockTier } from '../../parts/nature-rock';
 import { ORANGE, PALE, RED, TAN, UMBER, paintTower, scatter, skirt, type Stone, type TowerPlan } from '../../parts/nature-stone';
 
@@ -220,18 +221,17 @@ interface Hoodoo {
   r: number[];
   cap?: { h: number; r: number; color: string };
   rocks?: number;
-  fin?: boolean;
 }
 
 function hoodoo(s: Hoodoo): TowerPlan {
-  const tiers: RockTier[] = [skirt(s.stone, s.skirtH, s.fin ? 1.2 : 1.5, s.r[0]!), ...stackTiers(s.stone.bands, s.bands, s.r, { grooves: 0.5, lines: 1 })];
+  const tiers: RockTier[] = [skirt(s.stone, s.skirtH, 1.5, s.r[0]!), ...stackTiers(s.stone.bands, s.bands, s.r, { grooves: 0.5, lines: 1 })];
   if (s.cap) tiers.push({ h: s.cap.h, r0: s.cap.r, r1: s.cap.r - 0.05, color: s.cap.color, lines: 0, grooves: 0.4 });
   return {
     cx: s.cx,
     baseY: s.baseY,
     rx: s.rx,
-    squash: s.fin ? 0.13 : 0.3,
-    square: s.fin ? 3.4 : 2.2,
+    squash: 0.3,
+    square: 2.2,
     wobble: 0.08,
     rough: 0.9,
     inkW: 1.2,
@@ -242,6 +242,18 @@ function hoodoo(s: Hoodoo): TowerPlan {
   };
 }
 
+/** A blade of rock; see `drawFin`. */
+interface Fin {
+  fin: true;
+  stone: Stone;
+  cx: number;
+  baseY: number;
+  w: number;
+  h: number;
+  lean?: number;
+  inset?: number;
+}
+
 const spires = defineSymbol({
   id: 'desert.spires',
   name: 'Sandstone Spires',
@@ -249,14 +261,14 @@ const spires = defineSymbol({
   size: [104, 108],
   anchor: [0.5, 0.86],
   order: 100,
-  tags: ['spires', 'hoodoo', 'pillars', 'rock', 'desert', 'badlands', 'sandstone', 'balanced rock'],
+  tags: ['spires', 'hoodoo', 'pillars', 'rock', 'desert', 'badlands', 'sandstone', 'balanced rock', 'fins'],
   placement: 'land',
   variants: 6,
   draw({ ctx, w, h, rand, variant }) {
     const cx = w / 2;
     const y0 = h * 0.86;
     const cap = (r: number, color: string, hh = 11) => ({ h: hh, r, color });
-    const groups: Hoodoo[][] = [
+    const groups: Array<Array<Hoodoo | Fin>> = [
       // trio of capped hoodoos
       [
         { stone: RED, cx: cx + 8, baseY: y0 - 6, rx: 11, skirtH: 7, bands: [14, 10, 8], r: [0.66, 0.5, 0.46, 0.5], cap: cap(1, UMBER.bands[2]!) },
@@ -276,27 +288,32 @@ const spires = defineSymbol({
         { stone: RED, cx: cx + 22, baseY: y0 - 3, rx: 9, skirtH: 6, bands: [12, 9], r: [0.7, 0.56, 0.5], cap: cap(0.96, RED.bands[0]!, 8) },
         { stone: RED, cx, baseY: y0 + 2, rx: 15, skirtH: 9, bands: [18, 14, 10], r: [0.6, 0.42, 0.38, 0.44], cap: cap(1.15, UMBER.bands[1]!, 15), rocks: 1 },
       ],
-      // rock fins
+      // rock fins: wide blades side by side, each with its own height and lean
       [
-        { stone: ORANGE, cx: cx + 12, baseY: y0 - 6, rx: 22, skirtH: 6, bands: [24, 18, 14], r: [0.78, 0.66, 0.5, 0.26], fin: true },
-        { stone: RED, cx: cx - 16, baseY: y0 + 4, rx: 15, skirtH: 6, bands: [16, 12, 9], r: [0.8, 0.68, 0.5, 0.28], fin: true },
+        { fin: true, stone: ORANGE, cx: cx + 8, baseY: y0 - 8, w: 38, h: 70, lean: 0.1 },
+        { fin: true, stone: RED, cx: cx - 22, baseY: y0 + 2, w: 28, h: 50, lean: -0.14 },
+        { fin: true, stone: TAN, cx: cx + 31, baseY: y0 + 3, w: 22, h: 34, lean: 0.12 },
       ],
-      // pale cones with boulder caps
+      // slender needles: flared foot, thin shaft, pointed tip
       [
-        { stone: PALE, cx: cx - 10, baseY: y0 - 2, rx: 16, skirtH: 4, bands: [18, 16, 12], r: [1, 0.74, 0.5, 0.3], rocks: 2 },
-        { stone: PALE, cx: cx + 24, baseY: y0 + 2, rx: 12, skirtH: 3, bands: [12, 10, 8], r: [1, 0.74, 0.5, 0.3], rocks: 1 },
-        { stone: TAN, cx: cx - 32, baseY: y0 + 4, rx: 8, skirtH: 3, bands: [9, 7], r: [1, 0.7, 0.4], rocks: 1 },
+        { stone: PALE, cx: cx - 12, baseY: y0 - 3, rx: 15, skirtH: 5, bands: [12, 14, 12, 10, 8, 6], r: [1, 0.6, 0.48, 0.42, 0.36, 0.26, 0.1], rocks: 1 },
+        { stone: PALE, cx: cx + 20, baseY: y0 + 2, rx: 12, skirtH: 4, bands: [10, 10, 8, 7, 5], r: [1, 0.6, 0.48, 0.4, 0.3, 0.1] },
+        { stone: TAN, cx: cx - 34, baseY: y0 + 4, rx: 8, skirtH: 3, bands: [8, 7, 6, 4], r: [1, 0.62, 0.5, 0.36, 0.12] },
       ],
-      // banded red pillars
+      // shard cluster: narrow, tapering blades of different heights packed together
       [
-        { stone: RED, cx: cx - 20, baseY: y0 - 4, rx: 12, skirtH: 7, bands: [18, 14, 12], r: [0.7, 0.62, 0.56, 0.5], cap: cap(0.72, ORANGE.bands[1]!, 6) },
-        { stone: RED, cx: cx + 16, baseY: y0 - 2, rx: 13, skirtH: 7, bands: [14, 12, 8], r: [0.72, 0.64, 0.56, 0.5] },
-        { stone: ORANGE, cx: cx - 2, baseY: y0 + 5, rx: 10, skirtH: 6, bands: [10, 8, 6], r: [0.74, 0.66, 0.6, 0.54] },
+        { fin: true, stone: PALE, cx: cx - 5, baseY: y0 - 8, w: 22, h: 74, lean: -0.1, inset: 0.26 },
+        { fin: true, stone: ORANGE, cx: cx + 18, baseY: y0 - 4, w: 17, h: 54, lean: 0.12, inset: 0.24 },
+        { fin: true, stone: RED, cx: cx - 27, baseY: y0 - 1, w: 19, h: 44, lean: -0.08, inset: 0.22 },
+        { fin: true, stone: RED, cx: cx + 33, baseY: y0 + 2, w: 13, h: 30, lean: 0.1, inset: 0.2 },
+        { fin: true, stone: TAN, cx: cx + 3, baseY: y0 + 4, w: 16, h: 36, lean: 0.06, inset: 0.24 },
       ],
     ];
     const group = groups[variant % groups.length]!;
-    const plans = group.map(hoodoo).sort((a, b) => a.baseY - b.baseY);
-    for (const p of plans) paintTower(ctx, rand, p);
+    for (const p of [...group].sort((a, b) => a.baseY - b.baseY)) {
+      if ('fin' in p) drawFin(ctx, { ...p, rand });
+      else paintTower(ctx, rand, hoodoo(p));
+    }
     scatter(ctx, rand, cx, y0 + 2, 40, 7, 4, 2);
   },
 });

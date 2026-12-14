@@ -7,10 +7,10 @@ type LakeSpec = Omit<LakeOptions, 'cx' | 'cy' | 'rand'>;
 type DriftSpec = Omit<DriftOptions, 'rand' | 'baseY'> & { dy: number };
 
 const GLACIERS: readonly GlacierSpec[] = [
-  { rx: 68, ry: 34, crevasses: 9 },
-  { rx: 60, ry: 40, crevasses: 7, moraine: true },
-  { rx: 70, ry: 28, crevasses: 6, pond: true },
-  { rx: 56, ry: 42, crevasses: 10, moraine: true, pond: true },
+  { rx: 70, ry: 30, crevasses: 9 },
+  { rx: 62, ry: 36, crevasses: 7, moraine: true },
+  { rx: 72, ry: 26, crevasses: 6, pond: true },
+  { rx: 58, ry: 38, crevasses: 10, moraine: true, pond: true },
 ];
 
 const glacier = defineSymbol({

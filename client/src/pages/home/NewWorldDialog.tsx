@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Modal from 'react-bootstrap/Modal';
-import { DEFAULT_THEME_ID, themes } from '@wondermap/illustrations';
+import { DEFAULT_THEME_ID, themes } from '@wondermap/illustrations/themes';
 import { saveMap } from '../../api/maps';
 import { createDocument } from '../../model/document';
 import { LIMITS, MAP_PRESETS } from '../../model/types';

@@ -2,7 +2,8 @@ import { getTheme, labelStyleById, labelStyles } from '@wondermap/illustrations'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { MapLabel } from '../model/types';
 import { stubTextMeasuring } from '../testing/fakeDom';
-import { labelBounds, labelContains, labelGeometry, styleOfLabel } from './labels';
+import { labelBoost } from './labelBoost';
+import { drawLabel, labelBounds, labelContains, labelGeometry, styleOfLabel } from './labels';
 
 beforeAll(stubTextMeasuring);
 afterAll(() => vi.unstubAllGlobals());
@@ -166,3 +167,79 @@ describe('labelBounds and labelContains', () => {
     expect(labelContains(l, theme, 400 + width / 2 - 5, 300)).toBe(false);
   });
 });
+
+describe('names enlarged while zoomed out', () => {
+  // A 20 px name at 40% is 8 px on screen, so it is drawn 1.5 times larger to reach READABLE_PX.
+  const small = (over: Partial<MapLabel> = {}) => label({ size: 20, ...over });
+  const ZOOM = 0.4;
+  const BOOST = labelBoost(20, ZOOM);
+
+  it('has a real boost to test with', () => {
+    expect(BOOST).toBeCloseTo(1.5, 6);
+  });
+
+  it('keeps the true bounds at 100% and when no zoom is given', () => {
+    const l = small();
+    expect(labelBounds(l, theme, 1)).toEqual(labelBounds(l, theme));
+    expect(labelBounds(l, theme, undefined)).toEqual(labelBounds(l, theme));
+    expect(labelBounds(l, theme, 2)).toEqual(labelBounds(l, theme));
+  });
+
+  it('grows the bounds around the anchor', () => {
+    const l = small();
+    const { box } = labelGeometry(l, theme);
+    const b = labelBounds(l, theme, ZOOM);
+    expect(b.x0).toBeCloseTo(400 + box.x0 * BOOST, 6);
+    expect(b.x1).toBeCloseTo(400 + box.x1 * BOOST, 6);
+    expect(b.y0).toBeCloseTo(300 + box.y0 * BOOST, 6);
+    expect(b.y1).toBeCloseTo(300 + box.y1 * BOOST, 6);
+  });
+
+  it('grows a rotated label around its anchor as well', () => {
+    const l = small({ rotation: Math.PI / 2 });
+    const plain = labelBounds(l, theme);
+    const b = labelBounds(l, theme, ZOOM);
+    expect(b.x1 - b.x0).toBeCloseTo((plain.x1 - plain.x0) * BOOST, 6);
+    expect(b.y1 - b.y0).toBeCloseTo((plain.y1 - plain.y0) * BOOST, 6);
+    expect(b.x0 - 400).toBeCloseTo((plain.x0 - 400) * BOOST, 6);
+    expect(b.y0 - 300).toBeCloseTo((plain.y0 - 300) * BOOST, 6);
+  });
+
+  it('is hit where the enlarged name is drawn, not only where the true name is', () => {
+    const l = small();
+    const { box } = labelGeometry(l, theme);
+    const between = 400 + box.x1 * ((1 + BOOST) / 2);
+    expect(labelContains(l, theme, between, 300)).toBe(false);
+    expect(labelContains(l, theme, between, 300, 0, ZOOM)).toBe(true);
+    expect(labelContains(l, theme, 400 + box.x1 * (BOOST + 0.1), 300, 0, ZOOM)).toBe(false);
+  });
+
+  it('draws the name scaled around its anchor, and unscaled for exports', () => {
+    const scaled = recordingContext();
+    drawLabel(scaled, small(), theme, ZOOM);
+    expect(scaled.scale).toHaveBeenCalledTimes(1);
+    expect(scaled.scale).toHaveBeenCalledWith(BOOST, BOOST);
+    expect(scaled.translate.mock.invocationCallOrder[0]).toBeLessThan(scaled.scale.mock.invocationCallOrder[0]!);
+
+    const exported = recordingContext();
+    drawLabel(exported, small(), theme);
+    expect(exported.scale).not.toHaveBeenCalled();
+    const near = recordingContext();
+    drawLabel(near, small(), theme, 1);
+    expect(near.scale).not.toHaveBeenCalled();
+  });
+});
+
+/** A canvas context that only remembers what a name asks of it. */
+function recordingContext() {
+  const ctx = {
+    save: vi.fn(),
+    restore: vi.fn(),
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    scale: vi.fn(),
+    strokeText: vi.fn(),
+    fillText: vi.fn(),
+  };
+  return ctx as typeof ctx & CanvasRenderingContext2D;
+}

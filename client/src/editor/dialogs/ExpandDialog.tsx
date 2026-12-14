@@ -5,7 +5,7 @@ import { NO_EXPANSION, expandDocument, validateExpansion } from '../../model/doc
 import type { Expansion } from '../../model/document';
 import { CELL } from '../../model/types';
 import { useEditor } from '../../store/editorStore';
-import type { Side } from '../EdgeChips';
+import type { Side } from '../chipLayout';
 
 interface DialogProps {
   show: boolean;

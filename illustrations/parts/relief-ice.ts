@@ -1,5 +1,5 @@
 import { mix, rgba } from '../kit/colors';
-import { clipped, hatch, linearGradient, shape, softBlob, taper } from '../kit/draw';
+import { clipped, hatch, linearGradient, shape, softBlob } from '../kit/draw';
 import { blob, jagged } from '../kit/shapes';
 import type { Ctx2D, Rng, Vec2 } from '../kit/types';
 import { peakGeometry, type PeakGeometry } from './peak';
@@ -253,10 +253,19 @@ export function drawIcicles(ctx: Ctx2D, rand: Rng, edge: readonly Vec2[], count:
   }
 }
 
-/** A one-sided shading wedge that starts as a point and widens down the line. */
-function wedge(ctx: Ctx2D, line: readonly Vec2[], width: number, side: -1 | 1, fill: string): void {
+/** How far a plane runs beyond the foot of the peak, so that the clip trims it there. */
+const PAST_FOOT = 12;
+
+/**
+ * One flank of a sub-ridge: a flat plane with straight edges that starts as a point on the ridge line and widens down
+ * to the foot. It is meant to be clipped to its face. A rounded tip would stop short of the foot and read as a drip.
+ */
+function plane(ctx: Ctx2D, line: readonly Vec2[], width: number, side: -1 | 1, fill: string): void {
   const n = line.length - 1;
-  taper(ctx, line.map((p, i): Vec2 => [p[0] + side * (width / 2) * (i / n), p[1]]), 0.15, width, fill, true);
+  const outer = line.map((p, i): Vec2 => [p[0] + side * width * (i / n), p[1]]);
+  const foot = line[n]!;
+  const outerFoot = outer[n]!;
+  shape(ctx, [...line, [foot[0], foot[1] + PAST_FOOT], [outerFoot[0], outerFoot[1] + PAST_FOOT], ...outer.reverse()], { fill });
 }
 
 export interface IceMountainOptions {
@@ -343,10 +352,9 @@ export function drawIceMountain(ctx: Ctx2D, o: IceMountainOptions): PeakGeometry
     clipped(ctx, poly, () => {
       for (const s of g.spurs) {
         if (s.side !== face) continue;
-        const line = s.line.slice(0, Math.max(5, Math.round(s.line.length * rand.range(0.5, 1))));
-        wedge(ctx, line, wide * rand.range(0.8, 1.2), 1, lit ? 'rgba(104,140,196,0.32)' : 'rgba(44,72,128,0.36)');
-        wedge(ctx, line, wide * 0.45, -1, lit ? 'rgba(255,255,255,0.5)' : 'rgba(190,214,240,0.22)');
-        shape(ctx, line, { stroke: rgba(ink, lit ? 0.42 : 0.36), width: Math.max(0.7, w * 0.007), closed: false });
+        plane(ctx, s.line, wide * rand.range(0.8, 1.2), 1, lit ? 'rgba(104,140,196,0.32)' : 'rgba(44,72,128,0.36)');
+        plane(ctx, s.line, wide * 0.45, -1, lit ? 'rgba(255,255,255,0.5)' : 'rgba(190,214,240,0.22)');
+        shape(ctx, s.line, { stroke: rgba(ink, lit ? 0.42 : 0.36), width: Math.max(0.7, w * 0.007), closed: false });
       }
       if (!lit) hatch(ctx, rand, poly, { angle: -1.05, spacing: Math.max(1.7, w * 0.024), color: '#33518a', width: 0.7, alpha: 0.26, ragged: true, skip: 0.3 });
     });
