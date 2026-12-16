@@ -12,6 +12,7 @@ const GENERATED_EXAMPLES = [
   { slug: 'avatar', name: 'The Four Nations' },
   { slug: 'westeros', name: 'Westeros & Essos' },
   { slug: 'middle-earth', name: 'Middle-earth' },
+  { slug: 'hogwarts', name: 'Hogwarts' },
 ] as const;
 
 test('creates a world, finds it in the library and deletes it', async ({ page, editor, library }) => {

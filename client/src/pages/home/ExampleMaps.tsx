@@ -15,7 +15,7 @@ export function ExampleMaps({ opening, onOpen }: ExampleMapsProps) {
         Example maps
       </h2>
       <p className="home-lede">
-        Open one to get a copy of your own to look around in, paint over or take apart. The three story worlds are simplified fan tributes, not
+        Open one to get a copy of your own to look around in, paint over or take apart. The four story worlds are simplified fan tributes, not
         official maps.
       </p>
       <div className="map-grid">

@@ -15,4 +15,5 @@ export const exampleMaps: readonly ExampleMap[] = [
   { slug: 'avatar', name: 'The Four Nations', blurb: 'The world of Avatar: The Last Airbender, from the Fire Nation islands to the poles.' },
   { slug: 'westeros', name: 'Westeros & Essos', blurb: 'The world of Game of Thrones, from the Wall to Valyria and the Free Cities beyond the Narrow Sea.' },
   { slug: 'middle-earth', name: 'Middle-earth', blurb: 'The world of The Lord of the Rings, from the Shire to Mount Doom.' },
+  { slug: 'hogwarts', name: 'Hogwarts', blurb: 'The world of Harry Potter, from the castle on the Black Lake to the Forbidden Forest and snowy Hogsmeade.' },
 ];

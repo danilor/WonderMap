@@ -2,6 +2,7 @@ import { documentToJson } from '../../model/document';
 import type { MapDocument } from '../../model/types';
 import type { BuildResult } from '../../generator/MapBuilder';
 import { buildAvatar } from './maps/avatar';
+import { buildHogwarts } from './maps/hogwarts';
 import { buildMiddleEarth } from './maps/middleEarth';
 import { buildWesteros } from './maps/westeros';
 
@@ -15,6 +16,7 @@ export const sampleGenerators: readonly SampleGenerator[] = [
   { slug: 'avatar', build: buildAvatar },
   { slug: 'westeros', build: buildWesteros },
   { slug: 'middle-earth', build: buildMiddleEarth },
+  { slug: 'hogwarts', build: buildHogwarts },
 ];
 
 export interface GeneratedSample {

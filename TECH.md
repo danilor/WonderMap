@@ -49,7 +49,7 @@ WonderMap/
 ├─ client/                               the web app (Vite + React)
 │  ├─ index.html  vite.config.ts
 │  ├─ public/samples/                    the example maps: <slug>.wondermap.json and a <slug>.jpg thumbnail each
-│  │                                     (aldoria is hand-made; avatar, westeros and middle-earth are generated)
+│  │                                     (aldoria is hand-made; avatar, westeros, middle-earth and hogwarts are generated)
 │  └─ src/
 │     ├─ main.tsx  App.tsx               entry point and page switch (the studio and the gallery load on demand, 10.1)
 │     ├─ pages/                          HomePage (library) · EditorPage · GalleryPage (art browser) · home/* (the
@@ -783,9 +783,10 @@ symbol,brush` is a quick way to look at the pictures first.
 
 ### 14.7 The example maps (`npm run samples`)
 
-The title screen offers four example maps ([10.1](#101-pages-and-routing)). **Aldoria** was painted in the editor. The
-other three are **written as code** and turned into ordinary project files: **The Four Nations** (the world of
-*Avatar: The Last Airbender*), **Westeros & Essos** (*Game of Thrones*) and **Middle-earth** (*The Lord of the Rings*).
+The title screen offers five example maps ([10.1](#101-pages-and-routing)). **Aldoria** was painted in the editor. The
+other four are **written as code** and turned into ordinary project files: **The Four Nations** (the world of
+*Avatar: The Last Airbender*), **Westeros & Essos** (*Game of Thrones*), **Middle-earth** (*The Lord of the Rings*) and
+**Hogwarts** (*Harry Potter*: the castle and its grounds, with Hogsmeade and the Hogwarts Express).
 They are simplified fan tributes drawn from memory, not official maps; the names belong to their owners. The app never
 imports the generator; it only ships the files the generator writes.
 
