@@ -79,4 +79,20 @@ export default [
     jitter: 0.8,
     order: 60,
   }),
+  defineBrush({
+    id: 'sea.life',
+    name: 'Sea life',
+    category: 'sea',
+    blurb: 'Sea turtles, dolphins, sharks and shore crabs',
+    items: [
+      { symbol: 'sea.turtle', weight: 3 },
+      { symbol: 'sea.dolphins', weight: 3 },
+      { symbol: 'sea.shark', weight: 2 },
+      { symbol: 'sea.crab', weight: 1.5 },
+    ],
+    spacing: 150,
+    scale: [0.8, 1.1],
+    jitter: 0.7,
+    order: 70,
+  }),
 ];

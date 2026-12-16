@@ -4,8 +4,8 @@ import { defineCategory } from './kit/define';
  * Library categories (tabs in the symbol panel). A symbol picks one with `category: '<id>'`.
  * Add a new entry here when you create a brand-new family of art (for example `dungeon`).
  *
- * `maps` says which kinds of map offer the category: the town categories exist for town maps only, `volcanic` and
- * `settlements` for world maps only, and the rest (trees, bushes, rocks, ships…) are on both.
+ * `maps` says which kinds of map offer the category: the town categories exist for town maps only, `volcanic`,
+ * `settlements` and `creatures` for world maps only, and the rest (trees, bushes, rocks, ships…) are on both.
  */
 export const categories = [
   // Town maps: what a settlement is made of.
@@ -31,5 +31,6 @@ export const categories = [
   defineCategory({ id: 'ice', name: 'Ice & Snow', icon: 'snow2', order: 280, blurb: 'Glaciers, icebergs, snowy trees' }),
   defineCategory({ id: 'swamp', name: 'Swamp', icon: 'moisture', order: 290, blurb: 'Reeds, dead trees, bogs' }),
   defineCategory({ id: 'landmarks', name: 'Landmarks', icon: 'geo-alt-fill', order: 300, layer: 'landmark', blurb: 'Ruins, towers, temples, standing stones' }),
+  defineCategory({ id: 'creatures', name: 'Creatures', icon: 'emoji-angry-fill', order: 305, maps: ['world'], blurb: 'Dragons, griffins, giants, wolves, mammoths and other monsters and beasts' }),
   defineCategory({ id: 'decor', name: 'Map Decor', icon: 'compass', order: 310, blurb: 'Compass roses, clouds, banners' }),
 ] as const;

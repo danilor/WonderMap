@@ -57,6 +57,10 @@ interface Creature {
 const CREATURES: readonly Creature[] = [
   { asset: 'sea.kraken', weight: 1, most: 1, depth: 180 },
   { asset: 'sea.whale', weight: 2, most: 2, depth: 140 },
+  { asset: 'sea.shark', weight: 1, most: 2, depth: 120 },
+  { asset: 'sea.dolphins', weight: 2, most: 2, depth: 90 },
+  { asset: 'sea.turtle', weight: 2, most: 2, depth: 80 },
+  { asset: 'sea.crab', weight: 1, most: 2, depth: 60, near: 170 },
   { asset: 'serpent.sea', weight: 2, most: 2, depth: 150 },
   { asset: 'serpent.dragon', weight: 1, most: 1, depth: 160 },
   { asset: 'wreck.graveyard', weight: 1, most: 1, depth: 150 },

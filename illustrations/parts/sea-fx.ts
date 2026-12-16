@@ -1,7 +1,7 @@
 import { rgba } from '../kit/colors';
-import { ellipse, shape, softBlob } from '../kit/draw';
+import { ellipse, shape, softBlob, taper } from '../kit/draw';
 import { TAU } from '../kit/math';
-import { blob } from '../kit/shapes';
+import { blob, catmullRom } from '../kit/shapes';
 import type { Ctx2D, Rng } from '../kit/types';
 
 /** Foam, ripples and wave marks shared by every symbol that floats or swims. */
@@ -111,6 +111,17 @@ export function foamBlob(ctx: Ctx2D, rand: Rng, cx: number, cy: number, rx: numb
   const pts = blob(rand, cx, cy, rx, ry, { points: 22, jitter: 0.06, lobes: 9, lobeAmp: 0.1 });
   shape(ctx, pts, { fill: rgba(FOAM, o.alpha ?? 0.6), smooth: true });
   if (o.edge !== false) shape(ctx, pts, { stroke: rgba(FOAM, 0.9), width: 0.9, smooth: true });
+}
+
+/** The splash of something breaching or diving at `(x, y)` on the water line: surf, a crown of spray and drops. `k` scales it (1 is whale-sized). */
+export function splashBurst(ctx: Ctx2D, rand: Rng, x: number, y: number, k = 1): void {
+  foamBlob(ctx, rand, x, y + 1, 24 * k, 6.5 * k, { alpha: 0.78 });
+  foamStrip(ctx, rand, x - 26 * k, x + 26 * k, y - 0.8, { depth: 6 * k, alpha: 0.96, scallop: 5.6 * k });
+  droplets(ctx, rand, x, y - 3, Math.round(16 * k), 30 * k, 1.5);
+  for (const sg of [-1, 1]) {
+    const crown = catmullRom([[x + sg * 12 * k, y - 1], [x + sg * 20 * k, y - 12 * k], [x + sg * 30 * k, y - 15 * k], [x + sg * 36 * k, y - 6 * k]], 6);
+    taper(ctx, crown, 2.6 * k, 0.5, rgba(FOAM, 0.85));
+  }
 }
 
 /** Little droplets thrown up around a point (splashes, spouts, breaking waves). */

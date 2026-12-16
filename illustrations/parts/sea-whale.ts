@@ -5,7 +5,7 @@ import { catmullRom, cumulativeLength, normals } from '../kit/shapes';
 import type { Ctx2D, Vec2 } from '../kit/types';
 import { paintBody, thorn } from './sea-creature';
 import type { Skin } from './sea-creature';
-import { FOAM, droplets, foamBlob, foamStrip, ripple, waterShadow } from './sea-fx';
+import { FOAM, droplets, foamStrip, ripple, splashBurst, waterShadow } from './sea-fx';
 import type { Pen } from './ship-parts';
 
 /** Whales: a long body along a spine, mostly under the water; the parts that break the surface are painted solid. */
@@ -38,6 +38,8 @@ export interface WhaleLook {
   foam: Array<[number, number]>;
   /** Centre of a breaching splash. */
   splash?: number;
+  /** Half-width of the soft shadow on the water under the body (default 66). */
+  shadow?: number;
 }
 
 /* ------------------------------------------------------------------------------------ */
@@ -190,7 +192,7 @@ export function drawWhale(pen: Pen, w: number, h: number, look: WhaleLook): void
   const tailAng = Math.atan2(tt[0], -tt[1]);
 
   const mid = b.pts[Math.floor(n * 0.5)]!;
-  waterShadow(ctx, mid[0], wl + 8, 66, 10, 0.2);
+  waterShadow(ctx, mid[0], wl + 8, look.shadow ?? 66, 10, 0.2);
 
   // The part under the water: a dim silhouette.
   ctx.save();
@@ -291,16 +293,7 @@ export function drawWhale(pen: Pen, w: number, h: number, look: WhaleLook): void
     ellipse(ctx, cx, wl + 1, (x1 - x0) / 2 + 3, 3.4, { fill: rgba(FOAM, 0.32) });
     foamStrip(ctx, rand, x0, x1, wl - 0.8, { depth: 5, alpha: 0.95, scallop: 5.2 });
   }
-  if (look.splash !== undefined) {
-    const sx = look.splash;
-    foamBlob(ctx, rand, sx, wl + 1, 24, 6.5, { alpha: 0.78 });
-    foamStrip(ctx, rand, sx - 26, sx + 26, wl - 0.8, { depth: 6, alpha: 0.96, scallop: 5.6 });
-    droplets(ctx, rand, sx, wl - 3, 16, 30, 1.5);
-    for (const sg of [-1, 1]) {
-      const c = catmullRom([[sx + sg * 12, wl - 1], [sx + sg * 20, wl - 12], [sx + sg * 30, wl - 15], [sx + sg * 36, wl - 6]], 6);
-      taper(ctx, c, 2.6, 0.5, rgba(FOAM, 0.85));
-    }
-  }
+  if (look.splash !== undefined) splashBurst(ctx, rand, look.splash, wl);
   if (look.spout) {
     const ib = indexAt(b, look.spout.t);
     const p = at(b, ib, 0.36, side === 1 ? -1 : 1);

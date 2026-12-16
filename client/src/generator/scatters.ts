@@ -1,5 +1,5 @@
 import { combineSeed, createRng, smoothstep } from '@wondermap/illustrations/kit';
-import { BIOME_IDS, FLAT, HILLS } from './biomes';
+import { BIOME_IDS, FLAT, HILLS, MOUNTAINS } from './biomes';
 import type { BiomeId } from './biomes';
 import { centreOf } from './coarse';
 import type { Context } from './context';
@@ -11,9 +11,9 @@ import { fbm, noiseLayer } from './noise';
 import type { Site, SiteKind } from './settlements';
 
 /**
- * The symbols of the land: ranges, hills, woods, the dressing of deserts, marshes and ice, meadows and the farms
- * around the towns. Each scatter is fed a density field on the planning grid, so that its patch has the shape that
- * stage 1 gave the ground and the names and towns put before it are left clear.
+ * The symbols of the land: ranges, hills, woods, the dressing of deserts, marshes and ice, the beasts and monsters of
+ * the wild, meadows and the farms around the towns. Each scatter is fed a density field on the planning grid, so that
+ * its patch has the shape that stage 1 gave the ground and the names and towns put before it are left clear.
  */
 
 /** A field thins out between these densities: below the first nothing grows, above the second it is full. */
@@ -75,6 +75,34 @@ const DRESSING_FROM = 0.2;
 const DRESSING_TO = 0.7;
 /** Dressing keeps this far (px) from the sea. */
 const DRESSING_INSET = 15;
+
+interface Wildlife {
+  ground: readonly BiomeId[];
+  /** The ranges and their hills are where the lairs are; flat ground and hills when left out. */
+  reliefs?: readonly number[];
+  /** The brush gives their spacing and size; the creatures are the ones fit to the ground. */
+  brush: string;
+  creatures: ReadonlyArray<{ asset: string; weight: number }>;
+  hole: number;
+}
+
+const creature = (name: string, weight: number) => ({ asset: `creature.${name}`, weight });
+
+/** Beasts and monsters in the wild, far apart: the ground each lives on, and the share of spots left empty. */
+const WILDLIFE: readonly Wildlife[] = [
+  { ground: ['tundra', 'snow', 'ice'], brush: 'creatures.beasts', creatures: [creature('mammoth', 3), creature('wolves', 3), creature('bear', 1)], hole: 0.45 },
+  { ground: ['grass', 'earth'], brush: 'creatures.beasts', creatures: [creature('wolves', 3), creature('bear', 2)], hole: 0.92 },
+  { ground: ['grass', 'jungle'], brush: 'creatures.legends', creatures: [creature('unicorn', 1)], hole: 0.93 },
+  { ground: ['grass', 'jungle'], brush: 'creatures.monsters', creatures: [creature('treant', 1)], hole: 0.94 },
+  { ground: ['jungle'], brush: 'creatures.monsters', creatures: [creature('spider', 3), creature('treant', 2)], hole: 0.7 },
+  { ground: ['swamp'], brush: 'creatures.monsters', creatures: [creature('hydra', 3), creature('spider', 2), creature('troll', 1)], hole: 0.25 },
+  { ground: BIOME_IDS, reliefs: [HILLS, MOUNTAINS], brush: 'creatures.legends', creatures: [creature('dragon', 2), creature('griffin', 2)], hole: 0.75 },
+  { ground: BIOME_IDS, reliefs: [HILLS, MOUNTAINS], brush: 'creatures.monsters', creatures: [creature('giant', 2), creature('troll', 2)], hole: 0.65 },
+  { ground: ['desert', 'sand', 'clay'], brush: 'creatures.legends', creatures: [creature('phoenix', 2), creature('dragon', 1)], hole: 0.25 },
+];
+/** Creatures are big: a wide grid, little jitter, so that two of them seldom touch. */
+const WILDLIFE_GAP = 1.2;
+const WILDLIFE_JITTER = 0.3;
 
 interface Meadow {
   brush: string;
@@ -222,6 +250,14 @@ function scatterDressing(ctx: Context, shares: readonly Float32Array[]): void {
   }
 }
 
+function scatterWildlife(ctx: Context, shares: readonly Float32Array[], farm: Float32Array): void {
+  for (const life of WILDLIFE) {
+    const ground = blurred(ctx, sumShares(shares, life.ground, life.reliefs ?? [FLAT, HILLS]), 1);
+    const field = ground.map((v, c) => v * (1 - farm[c]!));
+    scatterField(ctx, field, { brush: life.brush, items: life.creatures, hole: life.hole, gap: WILDLIFE_GAP, jitter: WILDLIFE_JITTER, on: life.ground, inset: DRESSING_INSET }, DRESSING_FROM, DRESSING_TO);
+  }
+}
+
 function scatterMeadows(ctx: Context, shares: readonly Float32Array[], open: Float32Array): void {
   const grass = sumShares(shares, ['grass'], [FLAT, HILLS]);
   const bare = sumShares(shares, ['grass', 'earth'], [FLAT, HILLS]);
@@ -252,6 +288,7 @@ export function scatterNature(ctx: Context, features: Features, sites: readonly 
   const shares = groundShares(ctx.coarse, ctx.terrain);
   const farm = farmField(ctx, sites);
   const open = features.trees.map((trees, c) => (1 - trees) * (1 - farm[c]!));
+  scatterWildlife(ctx, shares, farm);
   scatterRanges(ctx, features);
   scatterHills(ctx, shares);
   scatterWoods(ctx, features, farm);

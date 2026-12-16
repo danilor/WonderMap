@@ -201,9 +201,10 @@ the frames and the check that a theme's frame exists live in `themeCatalog.ts`, 
 | `define.ts` | The `define…` helpers |
 
 `parts/` holds drawing recipes reused by several symbols, grouped by prefix: `nature-*` (plants, rocks, camps, farms),
-`relief-*` (mountains, volcanoes, caves, ice), `sea-*` (creatures, islets, waves, compass), `settle-*` (castles, towns,
-harbours, ruins), `ship-*`, plus `tree`, `peak` and `building`. A symbol is normally a small recipe that combines parts;
-a file can export an array to produce a whole family from one factory.
+`relief-*` (mountains, volcanoes, caves, ice), `sea-*` (creatures, islets, waves, compass), `creature-*` (land and sky
+creatures: beasts, fiends, wings, the hydra and the spider), `settle-*` (castles, towns, harbours, ruins), `ship-*`, plus
+`tree`, `peak`, `building` and `place` (`placer`, which maps a figure's own units onto the picture). A symbol is normally
+a small recipe that combines parts; a file can export an array to produce a whole family from one factory.
 
 ### 5.5 Fonts
 
