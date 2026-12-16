@@ -67,4 +67,18 @@ describe('what the app loads at start', () => {
     const offenders = [...found.keys()].filter((file) => importsOf(file).includes(ART)).map((file) => chain(found, file));
     expect(offenders, `Import "${ART}/themes" or "${ART}/fonts" instead, or load the file on demand (TECH.md, 5.6)`).toEqual([]);
   });
+
+  it('loads the random world dialog, its preview and its generator on demand', () => {
+    // They are sized for the title screen's first paint: the title screen only fetches them when it is idle or asked.
+    for (const file of ['./pages/home/RandomWorldDialog.tsx', './generator/preview.ts', './generator/index.ts', './generator/generate.ts', './generator/MapBuilder.ts']) {
+      expect(found.has(file), `${file} must be loaded with import()`).toBe(false);
+    }
+  });
+
+  it('keeps the generator out of the random world dialog until a world is made', () => {
+    // The dialog draws previews with the art-free stage 1; making the world brings in the catalogue.
+    expect(importsOf('./pages/home/RandomWorldDialog.tsx')).toContain('../../generator/preview');
+    expect(importsOf('./pages/home/RandomWorldDialog.tsx')).not.toContain('../../generator');
+    expect(importsOf('./generator/preview.ts')).not.toContain(ART);
+  });
 });

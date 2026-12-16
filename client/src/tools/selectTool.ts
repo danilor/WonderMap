@@ -1,41 +1,87 @@
 import { labelBoost } from '../engine/labelBoost';
-import { boundsOfItem, pickAt, pickInRect } from '../engine/picking';
+import { followedPath } from '../engine/labelPaths';
+import { editableRefs } from '../engine/layers';
+import { boundsOfEach, boundsOfItem, pickAt, pickInRect } from '../engine/picking';
 import { pathGeometry } from '../engine/paths';
-import { duplicateItems, moveItems, refsOf, removeItems, reorderItems, updateLabels, updatePaths, updateSymbols } from '../model/ops';
-import type { ItemRef, MapDocument, Point, Rect } from '../model/types';
+import { duplicateItems, refsOf, removeItems, reorderItems, updateLabels, updatePaths, updateSymbols } from '../model/ops';
+import type { ItemRef, MapDocument, MapLabel, Point, Rect } from '../model/types';
 import { useEditor } from '../store/editorStore';
+import { groupFrame, hitGroupHandle, oppositeCorner, rotateDrag, scaleDrag, transformedBox, transformGroup } from './groupTransform';
+import type { Corner, GroupFrame, GroupHit, GroupTransform } from './groupTransform';
+import { nudgeItems } from './nudge';
 import { invalidateOverlay } from './overlayBus';
-import { dashedRect, handle } from './overlayDraw';
-import { frameOf, hitHandle, nearestOnPolyline, normalizeAngle, snapAngle, HANDLE_RADIUS } from './selectionGeometry';
+import { dashedRect, handle, outline, stem } from './overlayDraw';
+import { frameOf, hitHandle, nearestOnPolyline, normalizeAngle, snapAngle, HANDLE_RADIUS, LABEL_SIZE_RANGE, SYMBOL_SCALE_RANGE } from './selectionGeometry';
 import type { Tool } from './types';
 
 type Gesture =
-  | { kind: 'move'; start: Point; ids: string[]; base: MapDocument; moved: boolean; copy: boolean }
+  | { kind: 'move'; start: Point; refs: ItemRef[]; base: MapDocument; moved: boolean; copy: boolean }
   | { kind: 'marquee'; start: Point; current: Point; additive: boolean; keep: ItemRef[] }
   | { kind: 'scale'; ref: ItemRef; base: MapDocument; pivot: Point; startDist: number; startValue: number }
   | { kind: 'rotate'; ref: ItemRef; base: MapDocument; pivot: Point; startAngle: number; startValue: number }
-  | { kind: 'node'; id: string; index: number; base: MapDocument };
+  | { kind: 'node'; id: string; index: number; base: MapDocument }
+  | { kind: 'group'; mode: GroupHit['kind']; refs: ItemRef[]; base: MapDocument; bounds: Rect; pivot: Point; from: Point; transform: GroupTransform };
 
 /** Pointer movement (CSS px) before a click turns into a drag. */
 const DRAG_SLOP = 3;
-const MIN_SYMBOL_SCALE = 0.1;
-const MAX_SYMBOL_SCALE = 12;
-const MIN_LABEL_SIZE = 6;
-const MAX_LABEL_SIZE = 600;
+/** Past this many selected things the group box stands for all of them: outlining each one would only slow the picture down. */
+const MAX_OUTLINED = 150;
+
+const CORNER_CURSOR: Record<Corner, string> = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize' };
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** The size a name is drawn at, which is what the pointer measures when it is scaled. A name on a path is never enlarged for zooming out. */
+const drawnSize = (doc: MapDocument, label: MapLabel, zoom: number): number =>
+  followedPath(label, doc.paths) ? label.size : label.size * labelBoost(label.size, zoom);
+
+/** Marks what is selected: a glow along each path and a dashed box around anything else. */
+function outlineSelection(ctx: CanvasRenderingContext2D, doc: MapDocument, selection: readonly ItemRef[], zoom: number): void {
+  if (selection.length > MAX_OUTLINED) return;
+  for (const ref of selection) {
+    const path = ref.kind === 'path' ? doc.paths.find((item) => item.id === ref.id) : undefined;
+    if (!path) continue;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    pathGeometry(path).points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.lineWidth = path.width + 6 / zoom;
+    ctx.strokeStyle = 'rgba(255, 215, 120, 0.35)';
+    ctx.stroke();
+    ctx.restore();
+  }
+  for (const b of boundsOfEach(doc, selection.filter((r) => r.kind !== 'path'), zoom)) dashedRect(ctx, b.x0, b.y0, b.x1, b.y1, zoom, '#ffd36b');
+}
 
 /** Pick, move, marquee-select, scale, rotate and edit things that are already on the map. */
 export function createSelectTool(): Tool {
   let gesture: Gesture | null = null;
   let hover: ItemRef | null = null;
   let cursorName = 'default';
+  let framed: { doc: MapDocument; selection: ItemRef[]; px: number; frame: GroupFrame | null } | null = null;
 
-  const everything = (doc: MapDocument): ItemRef[] => [
-    ...doc.symbols.map((s): ItemRef => ({ kind: 'symbol', id: s.id })),
-    ...doc.paths.map((p): ItemRef => ({ kind: 'path', id: p.id })),
-    ...doc.labels.map((l): ItemRef => ({ kind: 'label', id: l.id })),
-  ];
+  const everything = (doc: MapDocument): ItemRef[] =>
+    editableRefs(doc, [
+      ...doc.symbols.map((s): ItemRef => ({ kind: 'symbol', id: s.id })),
+      ...doc.paths.map((p): ItemRef => ({ kind: 'path', id: p.id })),
+      ...doc.labels.map((l): ItemRef => ({ kind: 'label', id: l.id })),
+    ]);
+
+  /** The box around a selection of several things. The pointer and every redraw ask for it, so it is kept until the map, the selection or the zoom changes. */
+  const groupBox = (doc: MapDocument, selection: ItemRef[], px: number): GroupFrame | null => {
+    if (!framed || framed.doc !== doc || framed.selection !== selection || framed.px !== px) framed = { doc, selection, px, frame: groupFrame(doc, selection, px) };
+    return framed.frame;
+  };
+
+  const startGroupGesture = (p: { x: number; y: number }, refs: ItemRef[], frame: GroupFrame, hit: GroupHit) => {
+    const s = useEditor.getState();
+    s.begin();
+    // A corner is dragged from where it stands, so the scale starts at exactly 1; a turn is measured from wherever the handle was grabbed.
+    const pivot = hit.kind === 'rotate' ? frame.centre : oppositeCorner(frame, hit.corner);
+    const from: Point = hit.kind === 'rotate' ? [p.x, p.y] : frame.corners[hit.corner];
+    gesture = { kind: 'group', mode: hit.kind, refs, base: s.doc, bounds: frame.bounds, pivot, from, transform: { pivot, scale: 1, rotation: 0 } };
+  };
 
   const startHandleGesture = (p: { x: number; y: number; px: number }, ref: ItemRef, hit: ReturnType<typeof hitHandle>): boolean => {
     const s = useEditor.getState();
@@ -59,7 +105,7 @@ export function createSelectTool(): Tool {
         pivot: frame.pivot,
         startDist: Math.max(8, Math.hypot(handlePos[0] - frame.pivot[0], handlePos[1] - frame.pivot[1])),
         // A name that is enlarged while zoomed out is scaled from the size it is drawn at, so the box follows the pointer.
-        startValue: 'size' in item ? item.size * labelBoost(item.size, 1 / p.px) : (item as { scale: number }).scale,
+        startValue: 'size' in item ? drawnSize(base, item, 1 / p.px) : (item as { scale: number }).scale,
       };
     } else {
       gesture = {
@@ -85,6 +131,13 @@ export function createSelectTool(): Tool {
         cursorName = hit.kind === 'scale' ? 'nwse-resize' : hit.kind === 'rotate' ? 'grab' : 'move';
         return;
       }
+    } else if (selection.length > 1) {
+      const frame = groupBox(doc, selection, px);
+      const hit = frame && hitGroupHandle(frame, x, y, px);
+      if (hit) {
+        cursorName = hit.kind === 'rotate' ? 'grab' : CORNER_CURSOR[hit.corner];
+        return;
+      }
     }
     hover = pickAt(doc, x, y, 4 * px, undefined, 1 / px);
     if (hover) cursorName = 'move';
@@ -93,7 +146,7 @@ export function createSelectTool(): Tool {
   const nudge = (dx: number, dy: number): boolean => {
     const s = useEditor.getState();
     if (!s.selection.length) return false;
-    s.commit(moveItems(s.doc, s.selection.map((r) => r.id), dx, dy));
+    s.commit(nudgeItems(s.doc, s.selection, dx, dy));
     return true;
   };
 
@@ -114,6 +167,13 @@ export function createSelectTool(): Tool {
         const frame = frameOf(doc, selection[0]!, p.px);
         const hit = frame && hitHandle(frame, p.x, p.y, p.px);
         if (hit && startHandleGesture(p, selection[0]!, hit)) return;
+      } else if (selection.length > 1) {
+        const frame = groupBox(doc, selection, p.px);
+        const hit = frame && hitGroupHandle(frame, p.x, p.y, p.px);
+        if (frame && hit) {
+          startGroupGesture(p, selection, frame, hit);
+          return;
+        }
       }
 
       const picked = pickAt(doc, p.x, p.y, 4 * p.px, undefined, 1 / p.px);
@@ -124,22 +184,21 @@ export function createSelectTool(): Tool {
       }
 
       const selected = selection.some((r) => r.id === picked.id);
-      let ids: string[];
+      let refs: ItemRef[];
       if (p.shift && selected) {
         s.select(selection.filter((r) => r.id !== picked.id));
         return;
       } else if (p.shift) {
-        const next = [...selection, picked];
-        s.select(next);
-        ids = next.map((r) => r.id);
+        refs = [...selection, picked];
+        s.select(refs);
       } else if (selected) {
-        ids = selection.map((r) => r.id);
+        refs = selection;
       } else {
-        s.select([picked]);
-        ids = [picked.id];
+        refs = [picked];
+        s.select(refs);
       }
       s.begin();
-      gesture = { kind: 'move', start: [p.x, p.y], ids, base: s.doc, moved: false, copy: p.alt };
+      gesture = { kind: 'move', start: [p.x, p.y], refs, base: s.doc, moved: false, copy: p.alt };
     },
 
     move(p, pressed) {
@@ -158,14 +217,14 @@ export function createSelectTool(): Tool {
             if (Math.hypot(dx, dy) < DRAG_SLOP * p.px) break;
             g.moved = true;
             if (g.copy) {
-              const dup = duplicateItems(g.base, g.ids, [0, 0]);
+              const dup = duplicateItems(g.base, g.refs.map((r) => r.id), [0, 0]);
               g.base = dup.doc;
-              g.ids = dup.ids;
+              g.refs = refsOf(dup.doc, dup.ids);
               s.update(dup.doc);
-              s.select(refsOf(dup.doc, dup.ids));
+              s.select(g.refs);
             }
           }
-          s.update(moveItems(g.base, g.ids, dx, dy));
+          s.update(nudgeItems(g.base, g.refs, dx, dy));
           break;
         }
         case 'marquee':
@@ -173,8 +232,8 @@ export function createSelectTool(): Tool {
           break;
         case 'scale': {
           const factor = Math.hypot(p.x - g.pivot[0], p.y - g.pivot[1]) / g.startDist;
-          if (g.ref.kind === 'symbol') s.update(updateSymbols(g.base, [g.ref.id], { scale: clamp(g.startValue * factor, MIN_SYMBOL_SCALE, MAX_SYMBOL_SCALE) }));
-          else s.update(updateLabels(g.base, [g.ref.id], { size: clamp(Math.round(g.startValue * factor), MIN_LABEL_SIZE, MAX_LABEL_SIZE) }));
+          if (g.ref.kind === 'symbol') s.update(updateSymbols(g.base, [g.ref.id], { scale: clamp(g.startValue * factor, SYMBOL_SCALE_RANGE.min, SYMBOL_SCALE_RANGE.max) }));
+          else s.update(updateLabels(g.base, [g.ref.id], { size: clamp(Math.round(g.startValue * factor), LABEL_SIZE_RANGE.min, LABEL_SIZE_RANGE.max) }));
           break;
         }
         case 'rotate': {
@@ -190,6 +249,12 @@ export function createSelectTool(): Tool {
           if (!path) break;
           const points = path.points.map((pt, i): Point => (i === g.index ? [p.x, p.y] : pt));
           s.update(updatePaths(g.base, [g.id], { points }));
+          break;
+        }
+        case 'group': {
+          const pointer: Point = [p.x, p.y];
+          g.transform = g.mode === 'scale' ? scaleDrag(g.pivot, g.from, pointer) : rotateDrag(g.pivot, g.from, pointer, p.shift);
+          s.update(transformGroup(g.base, g.refs, g.transform));
           break;
         }
       }
@@ -225,7 +290,11 @@ export function createSelectTool(): Tool {
       if (!hit) return;
       if (hit.kind === 'label') {
         const label = s.doc.labels.find((l) => l.id === hit.id);
-        if (label) s.setLabelEdit({ id: label.id, x: label.x, y: label.y, text: label.text, style: label.style, curve: label.curve });
+        if (!label) return;
+        // A name on a path has no place of its own: the box of its letters says where it is.
+        const box = followedPath(label, s.doc.paths) ? boundsOfItem(s.doc, hit, 1 / p.px) : null;
+        const at: Point = box ? [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2] : [label.x, label.y];
+        s.setLabelEdit({ id: label.id, x: at[0], y: at[1], text: label.text, style: label.style, curve: label.curve });
         return;
       }
       if (hit.kind !== 'path') return;
@@ -306,42 +375,30 @@ export function createSelectTool(): Tool {
         if (b) dashedRect(ctx, b.x0, b.y0, b.x1, b.y1, zoom, 'rgba(255,255,255,0.75)');
       }
 
-      for (const ref of selection) {
-        if (ref.kind === 'path') {
-          const path = doc.paths.find((item) => item.id === ref.id);
-          if (!path) continue;
-          const pts = pathGeometry(path).points;
-          ctx.save();
-          ctx.lineJoin = 'round';
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-          ctx.lineWidth = path.width + 6 * px;
-          ctx.strokeStyle = 'rgba(255, 215, 120, 0.35)';
-          ctx.stroke();
-          ctx.restore();
-          continue;
-        }
-        const b = boundsOfItem(doc, ref, zoom);
-        if (b) dashedRect(ctx, b.x0, b.y0, b.x1, b.y1, zoom, '#ffd36b');
+      if (gesture?.kind === 'group') {
+        outline(ctx, transformedBox(gesture.bounds, gesture.transform), zoom);
+      } else {
+        outlineSelection(ctx, doc, selection, zoom);
       }
 
       if (selection.length === 1 && gesture?.kind !== 'marquee') {
         const frame = frameOf(doc, selection[0]!, px);
         if (frame) {
           if (frame.rotateHandle) {
-            ctx.save();
-            ctx.lineWidth = 1.5 * px;
-            ctx.strokeStyle = '#ffd36b';
-            ctx.beginPath();
-            ctx.moveTo(frame.rotateHandle[0], frame.bounds.y0);
-            ctx.lineTo(frame.rotateHandle[0], frame.rotateHandle[1]);
-            ctx.stroke();
-            ctx.restore();
+            stem(ctx, [frame.rotateHandle[0], frame.bounds.y0], frame.rotateHandle, zoom);
             handle(ctx, frame.rotateHandle[0], frame.rotateHandle[1], zoom, 'circle');
           }
           if (frame.scaleHandle) handle(ctx, frame.scaleHandle[0], frame.scaleHandle[1], zoom);
           frame.nodes?.forEach(([x, y]) => handle(ctx, x, y, zoom, 'circle'));
+        }
+      } else if (selection.length > 1 && gesture?.kind !== 'marquee' && gesture?.kind !== 'group') {
+        const frame = groupBox(doc, selection, px);
+        if (frame) {
+          const { nw, ne, se, sw } = frame.corners;
+          outline(ctx, [nw, ne, se, sw], zoom);
+          stem(ctx, [frame.centre[0], frame.bounds.y0], frame.rotateHandle, zoom);
+          handle(ctx, frame.rotateHandle[0], frame.rotateHandle[1], zoom, 'circle');
+          for (const [x, y] of [nw, ne, se, sw]) handle(ctx, x, y, zoom);
         }
       }
 

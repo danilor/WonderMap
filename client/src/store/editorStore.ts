@@ -2,13 +2,14 @@ import { create } from 'zustand';
 import { symbols, terrains } from '@wondermap/illustrations';
 import { fitCamera, zoomAt } from '../engine/camera';
 import type { Camera } from '../engine/camera';
+import { editableRefs } from '../engine/layers';
 import { createDocument } from '../model/document';
 import type { BrushMode } from '../model/terrainLayer';
 import type { ItemRef, MapDocument, Point } from '../model/types';
 import { recordChange, redoStep, undoStep } from './history';
 import type { HistoryState } from './history';
 
-export type ToolId = 'select' | 'pan' | 'terrain' | 'symbol' | 'path' | 'label' | 'eraser';
+export type ToolId = 'select' | 'pan' | 'ruler' | 'terrain' | 'symbol' | 'path' | 'label' | 'eraser';
 
 export interface ToolOptions {
   terrain: { id: string; mode: BrushMode; /** Brush radius in map px. */ size: number };
@@ -24,7 +25,12 @@ export interface ToolOptions {
     randomVariant: boolean;
   };
   path: { style: string; /** 0 = the style's default. */ width: number };
-  label: { style: string; curve: number };
+  label: {
+    style: string;
+    curve: number;
+    /** A new name placed near a river or road runs along it. */
+    follow: boolean;
+  };
   eraser: { size: number; symbols: boolean; paths: boolean; labels: boolean };
 }
 
@@ -36,6 +42,14 @@ export interface LabelEdit {
   text: string;
   style: string;
   curve: number;
+  /** A new name that runs along this river or road. */
+  pathId?: string;
+}
+
+/** The line being measured with the ruler tool: its corners, and whether it is finished (the next click starts a new one). */
+export interface RulerLine {
+  points: Point[];
+  done: boolean;
 }
 
 function defaultOptions(): ToolOptions {
@@ -44,7 +58,7 @@ function defaultOptions(): ToolOptions {
     terrain: { id: terrains.find((t) => t.id === 'grass')?.id ?? terrains[0]?.id ?? 'grass', mode: 'paint', size: 70 },
     symbol: { id: firstSymbol?.id ?? '', brush: null, scale: 1, radius: 80, randomScale: true, randomFlip: true, randomVariant: true },
     path: { style: 'river', width: 0 },
-    label: { style: 'city', curve: 0 },
+    label: { style: 'city', curve: 0, follow: false },
     eraser: { size: 40, symbols: true, paths: true, labels: true },
   };
 }
@@ -63,6 +77,10 @@ export interface EditorState {
   /** Pointer position in map px (status bar). */
   cursor: Point | null;
   labelEdit: LabelEdit | null;
+  /** The Layers panel is open. */
+  layersOpen: boolean;
+  /** What the ruler tool has measured. Not part of the document: it is never saved and cannot be undone. */
+  ruler: RulerLine | null;
 
   open(doc: MapDocument): void;
   /** One undoable change. */
@@ -81,6 +99,8 @@ export interface EditorState {
   setOption<K extends keyof ToolOptions>(key: K, patch: Partial<ToolOptions[K]>): void;
   select(refs: ItemRef[]): void;
   setLabelEdit(edit: LabelEdit | null): void;
+  setLayersOpen(open: boolean): void;
+  setRuler(line: RulerLine | null): void;
   setCursor(p: Point | null): void;
   markSaved(rev: number): void;
 
@@ -100,11 +120,12 @@ function idsOf(doc: MapDocument): Set<string> {
   return ids;
 }
 
+/** Keeps what still exists and can still be edited: a hidden or locked layer drops its things from the selection. */
 function pruneSelection(selection: ItemRef[], doc: MapDocument): ItemRef[] {
   if (!selection.length) return selection;
   const ids = idsOf(doc);
-  const kept = selection.filter((r) => ids.has(r.id));
-  return kept.length === selection.length ? selection : kept;
+  const present = selection.filter((r) => ids.has(r.id));
+  return editableRefs(doc, present.length === selection.length ? selection : present);
 }
 
 /** Undoing or redoing a canvas expansion moves the map's origin, so frame the whole map again. */
@@ -125,6 +146,8 @@ export const useEditor = create<EditorState>()((set, get) => ({
   viewport: { width: 800, height: 600 },
   cursor: null,
   labelEdit: null,
+  layersOpen: false,
+  ruler: null,
 
   open(doc) {
     gestureBase = null;
@@ -136,6 +159,8 @@ export const useEditor = create<EditorState>()((set, get) => ({
       history: { past: [], future: [] },
       selection: [],
       labelEdit: null,
+      layersOpen: false,
+      ruler: null,
       camera: fitCamera(viewport.width, viewport.height, doc.width, doc.height),
     });
   },
@@ -193,7 +218,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
 
   setTool(tool) {
     if (tool === get().tool) return;
-    set({ tool, labelEdit: null, selection: tool === 'select' ? get().selection : [] });
+    set({ tool, labelEdit: null, ruler: null, selection: tool === 'select' ? get().selection : [] });
   },
 
   setOption(key, patch) {
@@ -206,6 +231,14 @@ export const useEditor = create<EditorState>()((set, get) => ({
 
   setLabelEdit(edit) {
     set({ labelEdit: edit });
+  },
+
+  setLayersOpen(open) {
+    set({ layersOpen: open });
+  },
+
+  setRuler(line) {
+    set({ ruler: line });
   },
 
   setCursor(p) {

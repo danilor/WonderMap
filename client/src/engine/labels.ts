@@ -1,7 +1,9 @@
 import { fontCss, labelStyleById, labelStyles } from '@wondermap/illustrations';
 import type { MapTheme, ResolvedLabelStyle } from '@wondermap/illustrations';
-import type { MapLabel, Rect } from '../model/types';
+import type { MapLabel, MapPath, Rect } from '../model/types';
 import { labelBoost } from './labelBoost';
+import { pathIndex, trackOf } from './paths';
+import { layoutOnPath } from './pathText';
 
 /**
  * Map labels: straight or bent along a circular arc, with a soft halo so they stay readable on any terrain.
@@ -10,6 +12,10 @@ import { labelBoost } from './labelBoost';
  * `zoom` (screen px per map px) is optional everywhere. Only the live editor view passes it: a name is then enlarged
  * around its anchor while the map is zoomed out (see `labelBoost`), and its bounds and hit area grow with it.
  * Without it a label has its true size, which is what exports and the catalog use.
+ *
+ * A name can also follow a river or a road (`label.onPath`). It is then laid out on the drawn curve of that path, which
+ * the caller passes as `path` (see `pathOfLabel`), and it keeps its true size at every zoom. A name whose path is not
+ * given, or has no length, is drawn as a plain name at its own position.
  */
 
 /** The text bends by up to this many radians over its full length at `curve = ±1`. */
@@ -17,11 +23,13 @@ const MAX_BEND = 2.4;
 
 interface Glyph {
   ch: string;
-  /** Centre of the glyph relative to the label anchor, before rotation. */
+  /** Centre of the glyph relative to the label anchor, before rotation. On a path: its place on the map. */
   x: number;
   y: number;
-  /** Rotation along the arc. */
+  /** Rotation along the arc or the path. */
   angle: number;
+  /** Advance width. */
+  w: number;
 }
 
 export interface LabelGeometry {
@@ -36,9 +44,17 @@ export interface LabelGeometry {
   haloWidth: number;
   glyphs: Glyph[];
   curved: boolean;
-  /** Local (unrotated) bounds relative to the anchor. */
+  /** The glyphs already stand on the map, laid along `path`. */
+  onPath: boolean;
+  /** The path the glyphs were laid on, to know when a changed path makes the layout stale. */
+  path: MapPath | undefined;
+  /** Local (unrotated) bounds relative to the anchor. On a path: bounds on the map. */
   box: Rect;
 }
+
+/** How far a letter reaches above and below its baseline, as shares of the font size. */
+const REACH_UP = 0.82;
+const REACH_DOWN = 0.28;
 
 let measureCtx: CanvasRenderingContext2D | null = null;
 let fontsEpoch = 0;
@@ -71,10 +87,48 @@ export function styleOfLabel(label: MapLabel): ResolvedLabelStyle {
   return labelStyleById.get(label.style) ?? labelStyles[0]!;
 }
 
-export function labelGeometry(label: MapLabel, theme: MapTheme): LabelGeometry {
+/** The path a name follows, if it follows one that exists. */
+export function pathOfLabel(label: MapLabel, paths: readonly MapPath[]): MapPath | undefined {
+  return label.onPath ? pathIndex(paths).get(label.onPath.pathId) : undefined;
+}
+
+/** Bounds and hit boxes of a letter standing on a path: its advance plus the gap to the next letter, and the full height of the type. */
+function letterBox(glyph: Glyph, size: number, gap: number, pad: number): { halfWidth: number; up: number; down: number } {
+  return { halfWidth: Math.max(glyph.w, size * 0.3) / 2 + gap / 2 + pad, up: size * REACH_UP + pad, down: size * REACH_DOWN + pad };
+}
+
+function boxOfLetters(glyphs: readonly Glyph[], size: number, gap: number, pad: number): Rect {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const g of glyphs) {
+    const { halfWidth, up, down } = letterBox(g, size, gap, pad);
+    const cos = Math.cos(g.angle);
+    const sin = Math.sin(g.angle);
+    for (const [cx, cy] of [
+      [-halfWidth, -up],
+      [halfWidth, -up],
+      [halfWidth, down],
+      [-halfWidth, down],
+    ] as const) {
+      const x = g.x + cx * cos - cy * sin;
+      const y = g.y + cx * sin + cy * cos;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  return glyphs.length ? { x0, y0, x1, y1 } : { x0: -4, y0: -4, x1: 4, y1: 4 };
+}
+
+export function labelGeometry(label: MapLabel, theme: MapTheme, path?: MapPath): LabelGeometry {
   const key = `${theme.id}|${fontsEpoch}`;
+  const track = label.onPath && path ? trackOf(path) : null;
+  const laidOn = track ? path : undefined;
   const hit = cache.get(label);
-  if (hit && hit.key === key) return hit;
+  if (hit && hit.key === key && hit.path === laidOn) return hit;
 
   const style = styleOfLabel(label);
   const text = style.uppercase ? label.text.toUpperCase() : label.text;
@@ -97,6 +151,30 @@ export function labelGeometry(label: MapLabel, theme: MapTheme): LabelGeometry {
   }
   const width = prev + Math.max(0, chars.length - 1) * spacingPx;
 
+  const halo = style.halo ?? theme.label.halo;
+  const haloWidth = style.haloWidth * (size / style.size);
+  const pad = haloWidth / 2 + 2;
+  const base = {
+    key,
+    text,
+    font,
+    size,
+    spacingPx,
+    width,
+    color: label.color ?? style.color ?? theme.label.color,
+    halo,
+    haloWidth,
+    path: laidOn,
+  };
+
+  if (track) {
+    const { glyphs: placed } = layoutOnPath(track, advances, spacingPx, size, label.onPath!.t, label.onPath!.offset);
+    const glyphs = placed.map((g, i): Glyph => ({ ch: chars[i]!, x: g.x, y: g.y, angle: g.angle, w: advances[i]! }));
+    const geometry: LabelGeometry = { ...base, glyphs, curved: false, onPath: true, box: boxOfLetters(glyphs, size, Math.max(0, spacingPx), pad) };
+    cache.set(label, geometry);
+    return geometry;
+  }
+
   const glyphs: Glyph[] = [];
   const curved = Math.abs(label.curve) > 0.01 && chars.length > 1;
   const radius = curved ? width / (Math.abs(label.curve) * MAX_BEND) : Infinity;
@@ -106,23 +184,20 @@ export function labelGeometry(label: MapLabel, theme: MapTheme): LabelGeometry {
     const centre = cursor + w / 2;
     cursor += w + spacingPx;
     if (!curved) {
-      glyphs.push({ ch: chars[i]!, x: centre, y: 0, angle: 0 });
+      glyphs.push({ ch: chars[i]!, x: centre, y: 0, angle: 0, w });
       continue;
     }
     const phi = centre / radius;
     const dir = label.curve > 0 ? 1 : -1;
-    glyphs.push({ ch: chars[i]!, x: radius * Math.sin(phi), y: dir * radius * (1 - Math.cos(phi)), angle: dir * phi });
+    glyphs.push({ ch: chars[i]!, x: radius * Math.sin(phi), y: dir * radius * (1 - Math.cos(phi)), angle: dir * phi, w });
   }
 
-  const halo = style.halo ?? theme.label.halo;
-  const haloWidth = style.haloWidth * (size / style.size);
-  const pad = haloWidth / 2 + 2;
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
   let y1 = -Infinity;
-  const reachUp = size * 0.82;
-  const reachDown = size * 0.28;
+  const reachUp = size * REACH_UP;
+  const reachDown = size * REACH_DOWN;
   for (const g of glyphs) {
     const half = (advances[0] ?? size) / 2;
     const r = Math.max(half, size * 0.4);
@@ -142,27 +217,15 @@ export function labelGeometry(label: MapLabel, theme: MapTheme): LabelGeometry {
     y1 = reachDown;
   }
 
-  const geometry: LabelGeometry = {
-    key,
-    text,
-    font,
-    size,
-    spacingPx,
-    width,
-    color: label.color ?? style.color ?? theme.label.color,
-    halo,
-    haloWidth,
-    glyphs,
-    curved,
-    box: { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad },
-  };
+  const geometry: LabelGeometry = { ...base, glyphs, curved, onPath: false, box: { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad } };
   cache.set(label, geometry);
   return geometry;
 }
 
 /** Axis-aligned bounds of the rotated label in map space. */
-export function labelBounds(label: MapLabel, theme: MapTheme, zoom?: number): Rect {
-  const { box, size } = labelGeometry(label, theme);
+export function labelBounds(label: MapLabel, theme: MapTheme, zoom?: number, path?: MapPath): Rect {
+  const { box, size, onPath } = labelGeometry(label, theme, path);
+  if (onPath) return box;
   const k = labelBoost(size, zoom);
   const cos = Math.cos(label.rotation);
   const sin = Math.sin(label.rotation);
@@ -186,8 +249,21 @@ export function labelBounds(label: MapLabel, theme: MapTheme, zoom?: number): Re
   return { x0, y0, x1, y1 };
 }
 
-export function labelContains(label: MapLabel, theme: MapTheme, x: number, y: number, slop = 0, zoom?: number): boolean {
-  const { box, size } = labelGeometry(label, theme);
+export function labelContains(label: MapLabel, theme: MapTheme, x: number, y: number, slop = 0, zoom?: number, path?: MapPath): boolean {
+  const g = labelGeometry(label, theme, path);
+  if (g.onPath) {
+    const pad = g.haloWidth / 2 + 2;
+    const gap = Math.max(0, g.spacingPx);
+    return g.glyphs.some((glyph) => {
+      const cos = Math.cos(glyph.angle);
+      const sin = Math.sin(glyph.angle);
+      const lx = (x - glyph.x) * cos + (y - glyph.y) * sin;
+      const ly = (y - glyph.y) * cos - (x - glyph.x) * sin;
+      const { halfWidth, up, down } = letterBox(glyph, g.size, gap, pad);
+      return Math.abs(lx) <= halfWidth + slop && ly >= -up - slop && ly <= down + slop;
+    });
+  }
+  const { box, size } = g;
   const k = labelBoost(size, zoom);
   const cos = Math.cos(-label.rotation);
   const sin = Math.sin(-label.rotation);
@@ -200,20 +276,22 @@ export function labelContains(label: MapLabel, theme: MapTheme, x: number, y: nu
 
 const supportsSpacing = typeof CanvasRenderingContext2D !== 'undefined' && 'letterSpacing' in CanvasRenderingContext2D.prototype;
 
-export function drawLabel(ctx: CanvasRenderingContext2D, label: MapLabel, theme: MapTheme, zoom?: number): void {
-  const g = labelGeometry(label, theme);
+export function drawLabel(ctx: CanvasRenderingContext2D, label: MapLabel, theme: MapTheme, zoom?: number, path?: MapPath): void {
+  const g = labelGeometry(label, theme, path);
   if (!g.glyphs.length) return;
   ctx.save();
-  ctx.translate(label.x, label.y);
-  if (label.rotation) ctx.rotate(label.rotation);
-  const k = labelBoost(g.size, zoom);
-  if (k !== 1) ctx.scale(k, k);
+  if (!g.onPath) {
+    ctx.translate(label.x, label.y);
+    if (label.rotation) ctx.rotate(label.rotation);
+    const k = labelBoost(g.size, zoom);
+    if (k !== 1) ctx.scale(k, k);
+  }
   ctx.font = g.font;
   ctx.textBaseline = 'alphabetic';
   ctx.lineJoin = 'round';
   ctx.miterLimit = 2;
 
-  const whole = !g.curved && (g.spacingPx === 0 || supportsSpacing);
+  const whole = !g.onPath && !g.curved && (g.spacingPx === 0 || supportsSpacing);
   if (whole) {
     if (supportsSpacing) ctx.letterSpacing = `${g.spacingPx}px`;
     ctx.textAlign = 'left';

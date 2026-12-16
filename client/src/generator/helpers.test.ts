@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createTerrainLayer } from '../../model/terrainLayer';
+import { createTerrainLayer } from '../model/terrainLayer';
 import { distanceField } from './distanceField';
 import { circle, distanceToOutline, distanceToPolyline, ellipse, meander, organicLoop, rectangle } from './geometry';
 import { estimateLabel, labelStyleOrThrow } from './labelExtent';

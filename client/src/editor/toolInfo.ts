@@ -16,7 +16,7 @@ export interface ToolInfo {
   hint: string;
 }
 
-/** Rail order. The first two tools move around the map, the rest add to it. */
+/** Rail order. The first three tools move around and measure the map, the rest add to it. */
 export const TOOL_LIST: readonly ToolInfo[] = [
   {
     id: 'select',
@@ -35,6 +35,15 @@ export const TOOL_LIST: readonly ToolInfo[] = [
     key: 'H',
     blurb: 'Drag the map around. With any other tool, hold Space or use the right mouse button.',
     hint: 'Drag to move around · scroll to zoom',
+  },
+  {
+    id: 'ruler',
+    name: 'Ruler',
+    label: 'Ruler',
+    icon: 'rulers',
+    key: 'R',
+    blurb: 'Measure how far apart places are, in the unit of the map scale. Nothing is added to the map.',
+    hint: 'Click the corners of a line · double-click or Enter to finish · Backspace undoes a corner · Esc clears',
   },
   {
     id: 'terrain',

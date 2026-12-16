@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
-type Tip = readonly [keys: string, text: ReactNode];
+export type Tip = readonly [keys: string, text: ReactNode];
 
-function Tips({ title, tips }: { title: string; tips: readonly Tip[] }) {
+export function Tips({ title, tips }: { title: string; tips: readonly Tip[] }) {
   return (
     <section className="panel-section">
       <h3 className="panel-title">{title}</h3>

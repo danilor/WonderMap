@@ -1,12 +1,13 @@
+import { mix } from '../kit/colors';
 import { softBlob } from '../kit/draw';
+import { lerp2 } from '../kit/math';
 import type { Ctx2D, Vec2 } from '../kit/types';
 import { bodyWidths, makeSpine, paintBody, paintLeg, paintPlates, paintTailTip } from './dragon-body';
 import type { Leg, TailTip, WidthProfile } from './dragon-body';
 import { drawDragonHead } from './dragon-head';
 import type { HornStyle } from './dragon-head';
 import type { DragonSkin } from './dragon-skin';
-import { drawWing, wingBones } from './dragon-wing';
-import type { WingShape } from './dragon-wing';
+import { drawWing, foldedBones } from './dragon-wing';
 import { quadPts } from './nature-common';
 
 export interface SleepingDragon {
@@ -27,11 +28,17 @@ const GIRTH: WidthProfile = [[0, 1], [0.12, 4], [0.3, 12], [0.45, 19], [0.65, 20
 const HEAD_SIZE = 29;
 const FORE_PAW: Leg = { root: [-21, -1], knee: [-29, 6], foot: [-26, 16], toes: [-0.45, 0.9], width: 4 };
 const HIND_PAW: Leg = { root: [21, -3], knee: [30, 4], foot: [23, 12], toes: [-0.5, 0.85], width: 4.4 };
-const FOLDED: Omit<WingShape, 'span'> = { sweep: -0.55, reach: 0.45, fingers: 3, scallop: 0.4 };
-const WING_BONE = 4;
+const FOLD_SCALLOP = 0.14;
+const WING_BONE = 3.4;
 const DEFAULT_SCALE = 0.9;
 const SHADOW_COLOR = '#1d160c';
+const SHADE_TINT = '#2b2552';
 const SMOKE_COLOR = '#d9d4cc';
+
+/** The wing on the far side of the back sits in the shade of the body. */
+function shadowed(skin: DragonSkin): DragonSkin {
+  return { ...skin, membrane: mix(skin.membrane, SHADE_TINT, 0.3), bone: mix(skin.bone, SHADE_TINT, 0.25) };
+}
 
 /** A thin wisp of smoke from a nostril. */
 function wisp(ctx: Ctx2D, from: Vec2): void {
@@ -53,15 +60,17 @@ export function drawSleepingDragon(ctx: Ctx2D, at: Vec2, d: SleepingDragon): voi
 
   softBlob(ctx, 2, 10, 46, 22, SHADOW_COLOR, 0.34);
 
-  const far = wingBones({ origin: [-3, -17], fwd: [-1, 0.1], out: [0.1, -1] }, { ...FOLDED, span: 32 });
-  const near = wingBones({ origin: [-17, -11], fwd: [-1, 0.1], out: [0.1, -1] }, { ...FOLDED, span: 40 });
+  const far = foldedBones({ origin: [-5, -17], fwd: [-1, 0.1], out: [0.1, -1] }, { length: 27, rise: 14 });
+  const near = foldedBones({ origin: [-18, -11], fwd: [-1, 0.1], out: [0.1, -1] }, { length: 31, rise: 14 });
+  const hem = lerp2(near.tips[1]!, near.tips[2]!, 0.5);
 
   paintLeg(ctx, HIND_PAW, d.skin);
   paintTailTip(ctx, sp, d.tail, d.skin);
-  drawWing(ctx, far, FOLDED.scallop, { skin: d.skin, bone: WING_BONE });
+  drawWing(ctx, far, FOLD_SCALLOP, { skin: shadowed(d.skin), bone: WING_BONE, folded: true });
   paintBody(ctx, sp, widths, d.skin);
   paintPlates(ctx, sp, widths, d.skin);
-  drawWing(ctx, near, FOLDED.scallop, { skin: d.skin, bone: WING_BONE });
+  softBlob(ctx, hem[0], hem[1] + 2, 15, 4.5, SHADOW_COLOR, 0.3);
+  drawWing(ctx, near, FOLD_SCALLOP, { skin: d.skin, bone: WING_BONE, folded: true });
   paintLeg(ctx, FORE_PAW, d.skin);
   drawDragonHead(ctx, neck, dir, d.skin, { horns: d.horns, size: HEAD_SIZE, asleep: true });
   wisp(ctx, [neck[0] + dir[0] * HEAD_SIZE * 0.9, neck[1] + dir[1] * HEAD_SIZE * 0.9]);

@@ -1,7 +1,9 @@
 import { getTheme } from '@wondermap/illustrations';
+import { layerState } from '../model/layers';
 import type { MapDocument } from '../model/types';
 import { viewRect } from './camera';
 import type { Camera } from './camera';
+import { fadeTerrain } from './layers';
 import { drawFinish, drawObjects } from './scene';
 import { TerrainRenderer } from './terrain/TerrainRenderer';
 
@@ -60,8 +62,14 @@ export class MapRenderer {
     ctx.fillStyle = theme.sea.mid;
     ctx.fillRect(0, 0, doc.width, doc.height);
 
-    this.terrain.sync({ layer: doc.terrain, settings: doc.settings, theme, seed: doc.seed });
-    const pending = this.terrain.draw(ctx, view, pixelScale);
+    // A hidden terrain leaves the bare sea, and it is not built either, so hiding it also saves the work.
+    const land = layerState(doc, 'terrain');
+    let pending = 0;
+    if (land.visible) {
+      this.terrain.sync({ layer: doc.terrain, settings: doc.settings, theme, seed: doc.seed });
+      pending = this.terrain.draw(ctx, view, pixelScale);
+      fadeTerrain(ctx, theme, doc.width, doc.height, land.opacity);
+    }
     const scene = { view, pixelScale, grid: doc.settings.grid, zoom: cam.zoom };
     drawObjects(ctx, doc, theme, scene);
     drawFinish(ctx, doc, theme, scene);

@@ -4,10 +4,13 @@ import ProgressBar from 'react-bootstrap/ProgressBar';
 import { Segmented } from '../../components/Segmented';
 import { FORMAT_INFO, exportFileName, exportMapBlob, exportSize, maxExportScale } from '../../engine/exportMap';
 import type { ExportFormat } from '../../engine/exportMap';
+import { LIMITS } from '../../model/types';
 import { useEditor } from '../../store/editorStore';
 import { downloadBlob } from '../../utils/files';
 
-const SCALES = [0.5, 1, 2, 3, 4] as const;
+const SCALES = [0.25, 0.5, 1, 2, 3, 4] as const;
+/** The small size is for maps too big for ×1 and would only crowd the row of sizes on the usual ones. */
+const SMALL_SCALE = 0.25;
 
 const FORMATS = (Object.keys(FORMAT_INFO) as ExportFormat[]).map((f) => ({ value: f, label: f === 'jpeg' ? 'JPEG' : f.toUpperCase() }));
 
@@ -26,8 +29,9 @@ export function ExportDialog({ show, onHide }: DialogProps) {
 
 function ExportForm({ onHide }: { onHide(): void }) {
   const doc = useEditor((s) => s.doc);
+  const limit = maxExportScale(doc);
   const [format, setFormat] = useState<ExportFormat>('png');
-  const [scale, setScale] = useState(1);
+  const [scale, setScale] = useState(() => Math.min(1, limit));
   const [grid, setGrid] = useState(doc.settings.grid);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -36,8 +40,8 @@ function ExportForm({ onHide }: { onHide(): void }) {
   // Closing the dialog while the picture is still being drawn cancels the export.
   useEffect(() => () => abort.current?.abort(), []);
 
-  const limit = maxExportScale(doc);
   const busy = progress !== null;
+  const tooBig = limit < 1;
 
   async function run() {
     const controller = new AbortController();
@@ -72,7 +76,7 @@ function ExportForm({ onHide }: { onHide(): void }) {
         <div className="wm-field">
           <div className="wm-field-label mb-1">Size</div>
           <div className="scale-grid">
-            {SCALES.map((s) => {
+            {SCALES.filter((s) => s !== SMALL_SCALE || tooBig).map((s) => {
               const size = exportSize(doc, s);
               return (
                 <button
@@ -91,7 +95,11 @@ function ExportForm({ onHide }: { onHide(): void }) {
               );
             })}
           </div>
-          <div className="wm-hint">Larger sizes are sharper but take longer and need more memory.</div>
+          <div className="wm-hint">
+            {tooBig
+              ? `A picture can have ${LIMITS.maxExportPixels / 1e6} megapixels at most, so this map exports at ×${limit} or smaller.`
+              : 'Larger sizes are sharper but take longer and need more memory.'}
+          </div>
         </div>
 
         <div className="form-check">

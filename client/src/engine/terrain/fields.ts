@@ -4,7 +4,12 @@ import type { Rect, TerrainLayer } from '../../model/types';
  * Blurred copies of the terrain grid. The renderer samples these (bilinearly) to get smooth coastlines,
  * shallow water, beaches and soft transitions between terrains from a coarse 4 px grid.
  *
- * All arrays are Uint8 (0..255 = 0..1). Updates are incremental: only the changed region is re-blurred.
+ * They exist only for a small window of the map at a time (a chunk and a few cells around it), never for the whole map,
+ * so neither memory nor time depends on the size of the map. All arrays are Uint8 (0..255 = 0..1).
+ *
+ * The blur is exact integer arithmetic on 0/1 masks, so a cell gets the same value from every window that contains it:
+ * neighbouring chunks agree to the last bit, there are no seams, and the result does not depend on the order of painting.
+ * Cells beyond the map edge repeat the edge cells, so land running off the map does not create a coast there.
  */
 
 export interface BlurSpec {
@@ -23,141 +28,187 @@ export const BLUR = {
   weight: { radius: 2, passes: 2 },
 } as const satisfies Record<string, BlurSpec>;
 
+const reachOf = (spec: BlurSpec) => spec.radius * spec.passes;
+
 /** How far (in cells) a changed cell can influence the blurred fields. */
-export const FIELD_REACH = Math.max(...Object.values(BLUR).map((b) => b.radius * b.passes)) + 2;
+export const FIELD_REACH = Math.max(...Object.values(BLUR).map(reachOf)) + 2;
 
-export class TerrainFields {
-  cols = 0;
-  rows = 0;
-  coast = new Uint8Array(0);
-  mid = new Uint8Array(0);
-  big = new Uint8Array(0);
-  /** Blurred indicator of every terrain value present in the map. */
-  weights = new Map<number, Uint8Array>();
+/** The three land blurs read their cells from one window with the reach of the widest of them. */
+const LAND_REACH = Math.max(reachOf(BLUR.coast), reachOf(BLUR.mid), reachOf(BLUR.big));
 
-  private bufA = new Float32Array(0);
-  private bufB = new Float32Array(0);
+/** The part of a terrain layer the blurs read. */
+export type CellGrid = Pick<TerrainLayer, 'cols' | 'rows' | 'data'>;
 
-  /** Rebuilds everything from scratch (also handles a changed map size). */
-  rebuild(layer: TerrainLayer): void {
-    this.cols = layer.cols;
-    this.rows = layer.rows;
-    const n = layer.cols * layer.rows;
-    this.coast = new Uint8Array(n);
-    this.mid = new Uint8Array(n);
-    this.big = new Uint8Array(n);
-    this.weights = new Map();
-    this.update(layer, { x0: 0, y0: 0, x1: layer.cols, y1: layer.rows });
-  }
-
-  /** Refreshes all fields for cells that changed inside `changed` (cell units, max exclusive). */
-  update(layer: TerrainLayer, changed: Rect): void {
-    const land = (v: number) => (v !== 0 ? 255 : 0);
-    this.blur(layer, land, BLUR.coast, changed, this.coast);
-    this.blur(layer, land, BLUR.mid, changed, this.mid);
-    this.blur(layer, land, BLUR.big, changed, this.big);
-
-    // Terrains that are new in the changed region need an (all-zero) array first; they cannot exist elsewhere.
-    const present = new Set<number>();
-    const { cols, data } = layer;
-    for (let y = changed.y0; y < changed.y1; y++) {
-      for (let x = changed.x0; x < changed.x1; x++) present.add(data[y * cols + x]!);
-    }
-    for (const v of present) {
-      if (v > 0 && !this.weights.has(v)) this.weights.set(v, new Uint8Array(layer.cols * layer.rows));
-    }
-    for (const [v, out] of this.weights) this.blur(layer, (c) => (c === v ? 255 : 0), BLUR.weight, changed, out);
-  }
-
-  /** Terrain values that currently have any weight (used to skip empty terrains). */
-  values(): number[] {
-    return [...this.weights.keys()].sort((a, b) => a - b);
-  }
-
-  private blur(layer: TerrainLayer, indicator: (v: number) => number, spec: BlurSpec, changed: Rect, out: Uint8Array): void {
-    const reach = spec.radius * spec.passes;
-    const { cols, rows, data } = layer;
-    // Output region that may change, and the (larger) window we blur to get it exactly right.
-    const ox0 = Math.max(0, changed.x0 - reach);
-    const oy0 = Math.max(0, changed.y0 - reach);
-    const ox1 = Math.min(cols, changed.x1 + reach);
-    const oy1 = Math.min(rows, changed.y1 + reach);
-    if (ox1 <= ox0 || oy1 <= oy0) return;
-    const wx0 = ox0 - reach;
-    const wy0 = oy0 - reach;
-    const w = ox1 - ox0 + reach * 2;
-    const h = oy1 - oy0 + reach * 2;
-    if (this.bufA.length < w * h) {
-      this.bufA = new Float32Array(w * h);
-      this.bufB = new Float32Array(w * h);
-    }
-    let a = this.bufA;
-    let b = this.bufB;
-
-    // Edge cells are replicated so land running off the map edge does not create a coast there.
-    for (let y = 0; y < h; y++) {
-      const sy = Math.min(rows - 1, Math.max(0, wy0 + y));
-      const row = sy * cols;
-      for (let x = 0; x < w; x++) {
-        const sx = Math.min(cols - 1, Math.max(0, wx0 + x));
-        a[y * w + x] = indicator(data[row + sx]!);
-      }
-    }
-
-    for (let p = 0; p < spec.passes; p++) {
-      boxBlurRows(a, b, w, h, spec.radius);
-      boxBlurCols(b, a, w, h, spec.radius);
-    }
-
-    for (let y = oy0; y < oy1; y++) {
-      for (let x = ox0; x < ox1; x++) {
-        out[y * cols + x] = Math.round(a[(y - wy0) * w + (x - wx0)]!);
-      }
-    }
-  }
+export interface FieldWindow {
+  /** Size of the map the window belongs to, in cells. */
+  mapCols: number;
+  mapRows: number;
+  /** The cells of the map that the arrays cover; `width` is also their row length. */
+  x0: number;
+  y0: number;
+  width: number;
+  height: number;
+  /** Land (any terrain) against sea: the coastline. */
+  coast: Uint8Array;
+  /** Land blurred wider: distance to the coast on land. */
+  mid: Uint8Array;
+  /** Land blurred widest: distance to the coast in the sea. */
+  big: Uint8Array;
+  /** Blurred indicator of each requested terrain value. */
+  weights: Map<number, Uint8Array>;
 }
 
-function boxBlurRows(src: Float32Array, dst: Float32Array, w: number, h: number, r: number): void {
-  const inv = 1 / (2 * r + 1);
-  for (let y = 0; y < h; y++) {
-    const row = y * w;
-    let sum = 0;
-    for (let i = -r; i <= r; i++) sum += src[row + Math.min(w - 1, Math.max(0, i))]!;
-    for (let x = 0; x < w; x++) {
-      dst[row + x] = sum * inv;
-      sum += src[row + Math.min(w - 1, x + r + 1)]! - src[row + Math.max(0, x - r)]!;
+const LAND_MASK = new Uint8Array(256).fill(1);
+LAND_MASK[0] = 0;
+
+/** Work arrays of the blurs, kept between calls (each is as large as the biggest window so far). */
+const scratch: Record<'land' | 'mask' | 'a' | 'b', Int32Array> = { land: new Int32Array(0), mask: new Int32Array(0), a: new Int32Array(0), b: new Int32Array(0) };
+
+const room = (buffer: Int32Array, size: number) => (buffer.length >= size ? buffer : new Int32Array(size));
+
+/**
+ * The blurred fields for the cells of `rect` (inside the map, max exclusive). `values` are the terrain values whose
+ * weights are wanted; terrains that are not nearby can be left out, their weights would be zero.
+ */
+export function computeFields(grid: CellGrid, rect: Rect, values: readonly number[] = []): FieldWindow {
+  const width = rect.x1 - rect.x0;
+  const height = rect.y1 - rect.y0;
+  const size = width * height;
+  const fields: FieldWindow = {
+    mapCols: grid.cols,
+    mapRows: grid.rows,
+    x0: rect.x0,
+    y0: rect.y0,
+    width,
+    height,
+    coast: new Uint8Array(size),
+    mid: new Uint8Array(size),
+    big: new Uint8Array(size),
+    weights: new Map(),
+  };
+  if (size === 0) return fields;
+
+  const lw = width + 2 * LAND_REACH;
+  const lh = height + 2 * LAND_REACH;
+  scratch.land = room(scratch.land, lw * lh);
+  scratch.a = room(scratch.a, lw * lh);
+  scratch.b = room(scratch.b, lw * lh);
+  const ones = extract(grid, rect.x0 - LAND_REACH, rect.y0 - LAND_REACH, lw, lh, LAND_MASK, scratch.land);
+  // Open sea and the inside of a continent are most of a big map, and their blur is known without doing it.
+  if (ones === lw * lh) {
+    fields.coast.fill(255);
+    fields.mid.fill(255);
+    fields.big.fill(255);
+  } else if (ones > 0) {
+    for (const [spec, out] of [[BLUR.coast, fields.coast], [BLUR.mid, fields.mid], [BLUR.big, fields.big]] as const) {
+      const margin = LAND_REACH - reachOf(spec);
+      const side = 2 * reachOf(spec);
+      blur(scratch.land, margin * lw + margin, lw, width + side, height + side, spec, out);
     }
   }
-}
 
-function boxBlurCols(src: Float32Array, dst: Float32Array, w: number, h: number, r: number): void {
-  const inv = 1 / (2 * r + 1);
-  for (let x = 0; x < w; x++) {
-    let sum = 0;
-    for (let i = -r; i <= r; i++) sum += src[Math.min(h - 1, Math.max(0, i)) * w + x]!;
-    for (let y = 0; y < h; y++) {
-      dst[y * w + x] = sum * inv;
-      sum += src[Math.min(h - 1, y + r + 1) * w + x]! - src[Math.max(0, y - r) * w + x]!;
-    }
+  const reach = reachOf(BLUR.weight);
+  const [mw, mh] = [width + 2 * reach, height + 2 * reach];
+  scratch.mask = room(scratch.mask, mw * mh);
+  for (const value of values) {
+    const weights = new Uint8Array(size);
+    const table = new Uint8Array(256);
+    table[value] = 1;
+    const count = extract(grid, rect.x0 - reach, rect.y0 - reach, mw, mh, table, scratch.mask);
+    if (count === mw * mh) weights.fill(255);
+    else if (count > 0) blur(scratch.mask, 0, mw, mw, mh, BLUR.weight, weights);
+    fields.weights.set(value, weights);
   }
+  return fields;
 }
 
-/** Bounding box (cells, max exclusive) of the cells that differ between two equally sized arrays, or `null`. */
-export function diffRect(a: Uint8Array, b: Uint8Array, cols: number, rows: number): Rect | null {
-  let x0 = cols;
-  let y0 = rows;
-  let x1 = -1;
-  let y1 = -1;
-  for (let y = 0; y < rows; y++) {
+/** The terrain values (above 0, ascending) that occur in `rect` (inside the grid, max exclusive). */
+export function terrainValuesIn(grid: CellGrid, rect: Rect): number[] {
+  const seen = new Uint8Array(256);
+  const { cols, data } = grid;
+  for (let y = rect.y0; y < rect.y1; y++) {
     const row = y * cols;
-    for (let x = 0; x < cols; x++) {
-      if (a[row + x] !== b[row + x]) {
-        if (x < x0) x0 = x;
-        if (x > x1) x1 = x;
-        if (y < y0) y0 = y;
-        y1 = y;
-      }
+    for (let x = rect.x0; x < rect.x1; x++) seen[data[row + x]!] = 1;
+  }
+  const values: number[] = [];
+  for (let v = 1; v < 256; v++) if (seen[v]) values.push(v);
+  return values;
+}
+
+/** Writes the 0/1 mask of a window of the map (`table` turns a cell value into its mask value) and returns how many cells are 1. */
+function extract(grid: CellGrid, x0: number, y0: number, w: number, h: number, table: Uint8Array, out: Int32Array): number {
+  const { cols, rows, data } = grid;
+  const xs = new Int32Array(w);
+  for (let x = 0; x < w; x++) xs[x] = Math.min(cols - 1, Math.max(0, x0 + x));
+  let ones = 0;
+  let o = 0;
+  for (let y = 0; y < h; y++) {
+    const row = Math.min(rows - 1, Math.max(0, y0 + y)) * cols;
+    for (let x = 0; x < w; x++) {
+      const hit = table[data[row + xs[x]!]!]!;
+      out[o++] = hit;
+      ones += hit;
     }
   }
-  return x1 < 0 ? null : { x0, y0, x1: x1 + 1, y1: y1 + 1 };
+  return ones;
+}
+
+/**
+ * Box blurs a `w` x `h` window of a mask (row `y` starts at `base + y * stride`) and writes the 0..255 result to `out`.
+ * Every pass only produces the cells whose whole box lies inside its input, so the window shrinks by the reach of the blur.
+ */
+function blur(src: Int32Array, base: number, stride: number, w: number, h: number, spec: BlurSpec, out: Uint8Array): void {
+  const { radius, passes } = spec;
+  let from = src;
+  let fromBase = base;
+  let fromStride = stride;
+  let cw = w;
+  let ch = h;
+  for (let p = 0; p < passes; p++) {
+    sumRows(from, fromBase, fromStride, cw, ch, radius, scratch.a);
+    cw -= 2 * radius;
+    sumCols(scratch.a, cw, ch, radius, scratch.b);
+    ch -= 2 * radius;
+    from = scratch.b;
+    fromBase = 0;
+    fromStride = cw;
+  }
+  // The sums add up to (2r+1)^(2 passes), an odd number, so 255 * sum / total is never half way between two integers
+  // and any way of computing the rounding gives the same byte.
+  const toByte = 255 / (2 * radius + 1) ** (2 * passes);
+  for (let i = 0, n = cw * ch; i < n; i++) out[i] = (from[i]! * toByte + 0.5) | 0;
+}
+
+/** Sums of 2r+1 neighbours along every row; the result is 2r cells narrower. */
+function sumRows(src: Int32Array, base: number, stride: number, w: number, h: number, r: number, dst: Int32Array): void {
+  const span = 2 * r + 1;
+  const outW = w - 2 * r;
+  for (let y = 0; y < h; y++) {
+    const i = base + y * stride;
+    const o = y * outW;
+    let sum = 0;
+    for (let k = 0; k < span; k++) sum += src[i + k]!;
+    dst[o] = sum;
+    for (let x = 1; x < outW; x++) {
+      sum += src[i + x + span - 1]! - src[i + x - 1]!;
+      dst[o + x] = sum;
+    }
+  }
+}
+
+/** Sums of 2r+1 neighbours along every column, a row at a time so memory is read in order; the result is 2r rows shorter. */
+function sumCols(src: Int32Array, w: number, h: number, r: number, dst: Int32Array): void {
+  const span = 2 * r + 1;
+  const outH = h - 2 * r;
+  for (let x = 0; x < w; x++) dst[x] = src[x]!;
+  for (let k = 1; k < span; k++) {
+    const row = k * w;
+    for (let x = 0; x < w; x++) dst[x] += src[row + x]!;
+  }
+  for (let y = 1; y < outH; y++) {
+    const add = (y + span - 1) * w;
+    const drop = (y - 1) * w;
+    const o = y * w;
+    for (let x = 0; x < w; x++) dst[o + x] = dst[o - w + x]! + src[add + x]! - src[drop + x]!;
+  }
 }

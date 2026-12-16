@@ -8,9 +8,12 @@ export interface StoredMap {
   width: number;
   height: number;
   themeId: string;
-  symbols: Array<{ id: string; asset: string; x: number; y: number }>;
-  labels: Array<{ id: string; text: string; style: string; curve: number }>;
-  paths: Array<{ id: string; style: string; points: number[][] }>;
+  settings: { grid: boolean; gridSize: number; gridKind: string; gridScale: number; gridUnit: string };
+  /** Only the layers that differ from the default (shown, unlocked, fully opaque) are stored. */
+  layers?: Record<string, { visible: boolean; locked: boolean; opacity: number }>;
+  symbols: Array<{ id: string; asset: string; x: number; y: number; scale: number; rotation: number }>;
+  labels: Array<{ id: string; text: string; style: string; curve: number; x: number; y: number; size: number; rotation: number; onPath?: { pathId: string; t: number; offset: number } }>;
+  paths: Array<{ id: string; style: string; points: number[][]; width: number }>;
   terrain: { ids: string[]; rle: string };
 }
 

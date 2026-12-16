@@ -47,6 +47,10 @@ const SCALLOP_STEPS = 6;
 const BOW = 0.05;
 const THUMB_LEN = 6.5;
 const MEMBRANE_INK = 1.3;
+/** Folded wings: the secondary fingers only show through the membrane; creases open towards the hem. */
+const FOLDED_RIB = 1.2;
+const CREASE_WIDTH = 3.2;
+const FOLDED_THUMB = 4.8;
 
 /** Joints of one wing for a given pose. */
 export function wingBones(f: WingFrame, w: WingShape): WingBones {
@@ -63,6 +67,28 @@ export function wingBones(f: WingFrame, w: WingShape): WingBones {
     tips: fingers.map(([angle, len]) => at(WRIST[0] - len * Math.sin(angle * DEG), WRIST[1] + len * Math.cos(angle * DEG))),
     hip: at(HIP[0], HIP[1]),
   };
+}
+
+export interface FoldedShape {
+  /** Length of the folded wing along the back. */
+  length: number;
+  /** How high the wrist stands above the back. */
+  rise: number;
+}
+
+/** Skeleton of a folded wing in units of its size: [along the back away from the head, above the back]. */
+const FOLD_ELBOW: Vec2 = [0.3, 0.3];
+const FOLD_WRIST: Vec2 = [0.04, 1];
+const FOLD_TIPS: readonly Vec2[] = [[1, 0.16], [0.8, -0.18], [0.56, -0.34]];
+const FOLD_HIP: Vec2 = [0.3, -0.3];
+
+/** Joints of a wing folded on the back: the wrist stands up at the front and the bunched fingers trail back along the body. */
+export function foldedBones(f: WingFrame, w: FoldedShape): WingBones {
+  const at = ([along, above]: Vec2): Vec2 => [
+    f.origin[0] - f.fwd[0] * along * w.length + f.out[0] * above * w.rise,
+    f.origin[1] - f.fwd[1] * along * w.length + f.out[1] * above * w.rise,
+  ];
+  return { shoulder: f.origin, elbow: at(FOLD_ELBOW), wrist: at(FOLD_WRIST), tips: FOLD_TIPS.map(at), hip: at(FOLD_HIP) };
 }
 
 /** Curved trailing-edge segment between two finger tips, pulled towards `toward`. */
@@ -115,6 +141,8 @@ export interface WingPaint {
   rib?: string;
   /** Bones and ribs glow (embers). */
   glow?: boolean;
+  /** Wing folded on the back: slim finger bones and a membrane creased between them. */
+  folded?: boolean;
 }
 
 /** One wing: membrane with scalloped edge, ribs, finger bones, wrist knuckle and thumb claw. */
@@ -136,6 +164,7 @@ export function drawWing(ctx: Ctx2D, wing: WingBones, scallop: number, o: WingPa
     const rib = o.rib ?? rgba(tones.deep, 0.5);
     for (const v of valleys(wing, scallop)) {
       const line = bonePath(wing.wrist, v, back, BOW);
+      if (o.folded) taper(ctx, line.slice(1), 0.3, CREASE_WIDTH, rgba(tones.deep, 0.34));
       if (o.glow && skin.glow) shape(ctx, line, { stroke: rgba(skin.glow, 0.4), width: 2.6, closed: false });
       shape(ctx, line, { stroke: o.glow && skin.glow ? skin.glow : rib, width: o.glow ? 0.9 : 0.7, closed: false });
     }
@@ -144,8 +173,14 @@ export function drawWing(ctx: Ctx2D, wing: WingBones, scallop: number, o: WingPa
   const fingers = wing.tips.map((tip) => bonePath(wing.wrist, tip, back, BOW));
   const arm = [wing.shoulder, wing.elbow, wing.wrist];
   const w0 = o.bone;
-  fingers.forEach((pts, i) => paintBone(ctx, pts, w0 * 0.52 * (1 - i * 0.06), w0 * 0.16, o));
-  paintBone(ctx, arm, w0, w0 * 0.6, o);
+  if (o.folded) {
+    fingers.slice(1).forEach((pts) => taper(ctx, pts, FOLDED_RIB, FOLDED_RIB * 0.3, rgba(skin.bone, 0.55)));
+    paintBone(ctx, fingers[0]!, w0 * 0.62, w0 * 0.16, o, 0.9);
+    paintBone(ctx, arm, w0 * 0.72, w0 * 0.46, o, 0.9);
+  } else {
+    fingers.forEach((pts, i) => paintBone(ctx, pts, w0 * 0.52 * (1 - i * 0.06), w0 * 0.16, o, 0.9));
+    paintBone(ctx, arm, w0, w0 * 0.6, o, 0.9);
+  }
   ctx.save();
   ctx.fillStyle = skin.bone;
   ctx.strokeStyle = INK;
@@ -155,24 +190,24 @@ export function drawWing(ctx: Ctx2D, wing: WingBones, scallop: number, o: WingPa
   ctx.fill();
   ctx.stroke();
   ctx.restore();
-  paintThumb(ctx, wing, skin.horn);
+  paintThumb(ctx, wing, skin.horn, o.folded ? FOLDED_THUMB : THUMB_LEN);
 }
 
-function paintBone(ctx: Ctx2D, pts: readonly Vec2[], w0: number, w1: number, o: WingPaint): void {
+function paintBone(ctx: Ctx2D, pts: readonly Vec2[], w0: number, w1: number, o: WingPaint, ink: number): void {
   if (o.glow && o.skin.glow) taper(ctx, pts, w0 + 3.4, w1 + 2.4, rgba(o.skin.glow, 0.3));
-  tube(ctx, pts, w0, w1, o.skin.bone, { ink: INK, inkW: 0.9 });
+  tube(ctx, pts, w0, w1, o.skin.bone, { ink: INK, inkW: ink });
   if (o.glow && o.skin.glow) taper(ctx, pts, w0 * 0.34, w1 * 0.3, o.skin.glow);
 }
 
 /** The claw on the wrist continues the line of the forearm. */
-function paintThumb(ctx: Ctx2D, wing: WingBones, color: string): void {
+function paintThumb(ctx: Ctx2D, wing: WingBones, color: string, reach: number): void {
   const dx = wing.wrist[0] - wing.elbow[0];
   const dy = wing.wrist[1] - wing.elbow[1];
   const len = Math.hypot(dx, dy) || 1;
   const ux = dx / len;
   const uy = dy / len;
-  const tip: Vec2 = [wing.wrist[0] + ux * THUMB_LEN - uy * 1.6, wing.wrist[1] + uy * THUMB_LEN + ux * 1.6];
-  const mid: Vec2 = [wing.wrist[0] + ux * THUMB_LEN * 0.5 + uy * 0.8, wing.wrist[1] + uy * THUMB_LEN * 0.5 - ux * 0.8];
+  const tip: Vec2 = [wing.wrist[0] + ux * reach - uy * 1.6, wing.wrist[1] + uy * reach + ux * 1.6];
+  const mid: Vec2 = [wing.wrist[0] + ux * reach * 0.5 + uy * 0.8, wing.wrist[1] + uy * reach * 0.5 - ux * 0.8];
   const pts = quadPts(wing.wrist, mid, tip, 4);
   taper(ctx, pts, 4.2, 1.6, INK);
   taper(ctx, pts, 2.6, 0.3, color);

@@ -8,6 +8,7 @@ import { SettingsDialog } from '../editor/dialogs/SettingsDialog';
 import type { Side } from '../editor/chipLayout';
 import { MapView } from '../editor/MapView';
 import { Inspector } from '../editor/panels/Inspector';
+import { LayersPanel } from '../editor/panels/LayersPanel';
 import { ToolPanel } from '../editor/panels/ToolPanel';
 import { StatusBar } from '../editor/StatusBar';
 import { ToolRail } from '../editor/ToolRail';
@@ -87,6 +88,8 @@ function Studio() {
   const [dialog, setDialog] = useState<DialogId | null>(null);
   const [side, setSide] = useState<Side | null>(null);
   const [inspectorBox, setInspectorBox] = useState<Rect | null>(null);
+  const [layersBox, setLayersBox] = useState<Rect | null>(null);
+  const avoid = [inspectorBox, layersBox].filter((box): box is Rect => box !== null);
 
   useHotkeys(() => void autosave.flush());
   useEffect(() => {
@@ -116,8 +119,9 @@ function Studio() {
         <ToolRail />
         <ToolPanel />
         <div className="stage">
-          <MapView onExpand={openExpand} avoid={inspectorBox} />
+          <MapView onExpand={openExpand} avoid={avoid} />
           <Inspector onBox={setInspectorBox} />
+          <LayersPanel onBox={setLayersBox} />
           {autosave.status === 'error' && (
             <div className="map-banner" role="alert" data-testid="save-error">
               <i className="bi bi-exclamation-triangle" />

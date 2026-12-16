@@ -28,6 +28,7 @@ export function TopBar({ autosave, onExport, onExpand, onSettings, onLeave }: To
   const undoable = useEditor(canUndo);
   const redoable = useEditor(canRedo);
   const zoom = useEditor((s) => s.camera.zoom);
+  const layersOpen = useEditor((s) => s.layersOpen);
   // What is being typed in the name box. It is null while the box simply shows the map's own name.
   const [draft, setDraft] = useState<string | null>(null);
   const cancelRename = useRef(false);
@@ -118,6 +119,17 @@ export function TopBar({ autosave, onExport, onExpand, onSettings, onLeave }: To
         {save.text}
       </span>
       <span className="top-sep" />
+      <button
+        type="button"
+        className={`icon-btn${layersOpen ? ' is-on' : ''}${doc.layers ? ' has-layers' : ''}`}
+        title={doc.layers ? 'Layers (L): some are hidden, locked or faded' : 'Layers (L)'}
+        aria-pressed={layersOpen}
+        onClick={() => useEditor.getState().setLayersOpen(!layersOpen)}
+        data-testid="open-layers"
+      >
+        <i className="bi bi-layers" />
+        <span>Layers</span>
+      </button>
       <button type="button" className="icon-btn" title="Add canvas around the map" onClick={onExpand} data-testid="open-expand">
         <i className="bi bi-aspect-ratio" />
         <span>Add canvas</span>

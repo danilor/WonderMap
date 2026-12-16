@@ -28,7 +28,7 @@ function sampleStyle(l: ResolvedLabelStyle) {
 
 /** Names for places, each style shown in its own lettering. */
 export function LabelPanel() {
-  const { style, curve } = useEditor((s) => s.options.label);
+  const { style, curve, follow } = useEditor((s) => s.options.label);
   const setOption = useEditor((s) => s.setOption);
 
   return (
@@ -44,6 +44,20 @@ export function LabelPanel() {
           </button>
         ))}
       </section>
+      <div className="toggle-chips mb-1">
+        <button
+          type="button"
+          className={`chip${follow ? ' active' : ''}`}
+          aria-pressed={follow}
+          title="Run a new name along the river, road or wall you click next to"
+          data-testid="label-follow"
+          onClick={() => setOption('label', { follow: !follow })}
+        >
+          <i className="bi bi-bezier2 me-1" />
+          Follow a river or road
+        </button>
+      </div>
+      <p className="wm-hint">{follow ? 'Click close to a line and the name runs along it. Clicking elsewhere places it as usual.' : 'Names stand straight, or bend with Curve.'}</p>
       <Slider
         label="Curve"
         value={curve}

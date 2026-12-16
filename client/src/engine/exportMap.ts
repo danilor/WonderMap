@@ -10,7 +10,7 @@ import { TerrainRenderer } from './terrain/TerrainRenderer';
 export type ExportFormat = 'png' | 'jpeg' | 'webp';
 
 export interface ExportOptions {
-  /** Bitmap pixels per map pixel (multiples of 0.5). */
+  /** Bitmap pixels per map pixel; 256 × scale must be whole so that terrain chunks meet on whole pixels (0.5 steps, or 0.25 and less for big maps). */
   scale: number;
   grid?: boolean;
   onProgress?: (fraction: number) => void;
@@ -29,11 +29,22 @@ export function exportSize(doc: Pick<MapDocument, 'width' | 'height'>, scale: nu
   return { width, height, pixels: width * height };
 }
 
-/** The largest export scale (a multiple of 0.5, at most 4) that stays within the pixel limit. */
+/** The largest export scale (×0.25, or a multiple of 0.5 up to 4) that stays within the pixel limit; ×0.25 is for maps too big for ×0.5. */
 export function maxExportScale(doc: Pick<MapDocument, 'width' | 'height'>): number {
-  let best = 0.5;
+  let best = 0.25;
   for (let s = 0.5; s <= 4; s += 0.5) if (exportSize(doc, s).pixels <= LIMITS.maxExportPixels) best = s;
   return best;
+}
+
+/** A thumbnail is drawn at most this big and then shrunk to the card, so a larger picture would only cost time and memory. */
+const THUMBNAIL_PIXELS = 12_000_000;
+const THUMBNAIL_MIN_SCALE = 0.0625;
+
+/** Halves from ×0.5 until the picture fits `THUMBNAIL_PIXELS`; powers of two keep the 256-px terrain chunks on whole pixels. */
+export function thumbnailScale(doc: Pick<MapDocument, 'width' | 'height'>): number {
+  let scale = 0.5;
+  while (scale > THUMBNAIL_MIN_SCALE && exportSize(doc, scale).pixels > THUMBNAIL_PIXELS) scale /= 2;
+  return scale;
 }
 
 export async function renderMapToCanvas(doc: MapDocument, o: ExportOptions): Promise<HTMLCanvasElement> {
@@ -85,7 +96,7 @@ export async function exportMapBlob(doc: MapDocument, format: ExportFormat, o: E
 
 /** Small JPEG picture of the map for the library. */
 export async function renderThumbnail(doc: MapDocument, maxWidth = 360): Promise<string> {
-  const full = await renderMapToCanvas(doc, { scale: 0.5 });
+  const full = await renderMapToCanvas(doc, { scale: thumbnailScale(doc) });
   const ratio = Math.min(1, maxWidth / full.width);
   const thumb = document.createElement('canvas');
   thumb.width = Math.max(1, Math.round(full.width * ratio));

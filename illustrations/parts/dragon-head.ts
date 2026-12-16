@@ -1,5 +1,6 @@
 import { rgba } from '../kit/colors';
 import { dot, ellipse, linearGradient, shades, shape, softBlob, taper } from '../kit/draw';
+import type { Stops } from '../kit/draw';
 import { bounds } from '../kit/math';
 import type { Ctx2D, Vec2 } from '../kit/types';
 import type { DragonSkin } from './dragon-skin';
@@ -15,6 +16,8 @@ export interface HeadStyle {
   maw?: string;
   /** Eyes shut: a sleeping dragon. */
   asleep?: boolean;
+  /** Burning eyes, a seam of embers along the snout and a heat haze around a dark head. */
+  glow?: boolean;
 }
 
 /** Outline of one half of the skull seen from above: [forward, sideways] in head lengths. */
@@ -27,6 +30,11 @@ const CREST_SPIKES = 5;
 /** A shut eye is a short arc: half its length and how far it bows outwards, in head lengths. */
 const LID_HALF = 0.06;
 const LID_DROOP = 0.04;
+/** A burning head: heat haze around it (radii in head lengths, alpha), the ember seam along the snout and the swollen eyes. */
+const HAZE: Vec2 = [0.62, 0.4];
+const HAZE_ALPHA = 0.22;
+const SEAM: readonly number[] = [0.4, 0.55, 0.7, 0.84, 0.94];
+const BURNING_EYE = 1.3;
 
 /**
  * A horned dragon head seen from above, its neck at `at` and its snout pointing along the unit vector `dir`.
@@ -38,18 +46,29 @@ export function drawDragonHead(ctx: Ctx2D, at: Vec2, dir: Vec2, skin: DragonSkin
   const place = (b: number, a: number): Vec2 => [at[0] + (dir[0] * b + n[0] * a) * s, at[1] + (dir[1] * b + n[1] * a) * s];
   const litSide = n[0] * LIGHT[0] + n[1] * LIGHT[1] >= 0 ? 1 : -1;
   const tones = shades(skin.body);
+  const fire = style.glow ? skin.glow : undefined;
 
+  if (fire) softBlob(ctx, ...place(0.45, 0), s * HAZE[0], s * HAZE[1], fire, HAZE_ALPHA);
   for (const side of [-1, 1]) paintHorns(ctx, place, side, litSide, s, skin, style.horns);
   if (style.horns === 'crest') paintCrest(ctx, place, s, skin);
   for (const side of [-1, 1]) cheekSpike(ctx, place, side, skin.horn);
 
   const skull = [...SKULL.map(([b, a]) => place(b, a)), ...SKULL.slice().reverse().map(([b, a]) => place(b, -a))];
   const box = bounds(skull);
+  const coat: Stops = fire
+    ? [[0, tones.highlight], [0.45, tones.light], [1, tones.base]]
+    : [[0, tones.highlight], [0.35, tones.light], [0.7, tones.base], [1, tones.shade]];
   shape(ctx, skull, { fill: INK, stroke: INK, width: 2.4, smooth: true });
-  shape(ctx, skull, { fill: linearGradient(ctx, box.minX, box.minY, box.maxX, box.maxY, [[0, tones.highlight], [0.35, tones.light], [0.7, tones.base], [1, tones.shade]]), smooth: true });
+  shape(ctx, skull, { fill: linearGradient(ctx, box.minX, box.minY, box.maxX, box.maxY, coat), smooth: true });
 
-  const ridge = [0.1, 0.3, 0.5, 0.7, 0.92].map((b) => place(b, litSide * 0.02));
-  shape(ctx, ridge, { stroke: rgba(tones.highlight, 0.55), width: 1.5, closed: false, smooth: true });
+  if (fire) {
+    const seam = SEAM.map((b) => place(b, litSide * 0.02));
+    taper(ctx, seam, 4, 1.6, rgba(fire, 0.3));
+    taper(ctx, seam, 1.7, 0.6, fire);
+  } else {
+    const ridge = [0.1, 0.3, 0.5, 0.7, 0.92].map((b) => place(b, litSide * 0.02));
+    shape(ctx, ridge, { stroke: rgba(tones.highlight, 0.55), width: 1.5, closed: false, smooth: true });
+  }
   softBlob(ctx, ...place(0.3, -litSide * 0.12), s * 0.2, s * 0.14, tones.deep, 0.32);
   for (const side of [-1, 1]) {
     shape(ctx, [place(EYE_AT[0] - 0.07, side * 0.07), place(EYE_AT[0] + 0.1, side * 0.2)], { stroke: rgba(tones.deep, 0.85), width: 1.6, closed: false });
@@ -57,7 +76,9 @@ export function drawDragonHead(ctx: Ctx2D, at: Vec2, dir: Vec2, skin: DragonSkin
     if (style.asleep) {
       shape(ctx, quadPts(place(EYE_AT[0] - LID_HALF, side * (EYE_AT[1] - 0.01)), place(EYE_AT[0], side * (EYE_AT[1] + LID_DROOP)), place(EYE_AT[0] + LID_HALF, side * (EYE_AT[1] - 0.01)), 4), { stroke: INK, width: 1.1, closed: false });
     } else {
-      ellipse(ctx, ex, ey, s * 0.062, s * 0.042, { fill: skin.eye, stroke: INK, width: 0.8, rotation: Math.atan2(dir[1], dir[0]) + side * 0.5 });
+      const grow = fire ? BURNING_EYE : 1;
+      if (fire) softBlob(ctx, ex, ey, s * 0.16, s * 0.12, fire, 0.8);
+      ellipse(ctx, ex, ey, s * 0.062 * grow, s * 0.042 * grow, { fill: skin.eye, stroke: INK, width: 0.8, rotation: Math.atan2(dir[1], dir[0]) + side * 0.5 });
       dot(ctx, ex, ey, s * 0.02, INK);
     }
     const [nx, ny] = place(NOSTRIL_AT[0], side * NOSTRIL_AT[1]);

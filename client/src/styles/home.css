@@ -194,3 +194,13 @@
   font-size: 0.78rem;
   line-height: 1.4;
 }
+
+/* The picture the "Random world" dialog draws of the world it is about to make: the canvas keeps the map's shape. */
+.random-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid var(--wm-border);
+  background: #1a1510;
+}

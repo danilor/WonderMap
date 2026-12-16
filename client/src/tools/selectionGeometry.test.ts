@@ -4,6 +4,7 @@ import { createDocument } from '../model/document';
 import { addLabel, addPath, addSymbols } from '../model/ops';
 import type { MapDocument } from '../model/types';
 import { labelBounds } from '../engine/labels';
+import { followPath } from '../engine/labelPaths';
 import { stubTextMeasuring } from '../testing/fakeDom';
 import { frameOf, hitHandle, HANDLE_RADIUS, nearestOnPolyline, normalizeAngle, ROTATE_OFFSET, snapAngle } from './selectionGeometry';
 import type { SelectionFrame } from './selectionGeometry';
@@ -64,6 +65,15 @@ describe('frameOf', () => {
     expect(f.bounds.x1 - f.bounds.x0).toBeGreaterThan(plain.x1 - plain.x0);
     expect(f.scaleHandle).toEqual([f.bounds.x1, f.bounds.y1]);
     expect(f.pivot).toEqual([1200, 300]);
+  });
+
+  it('lets a name that runs along a river or road grow, but not turn', () => {
+    const onRoad = followPath(doc, 'name', 'road', 400, 950);
+    const f = frameOf(onRoad, { kind: 'label', id: 'name' }, 1)!;
+    expect(f.rotateHandle).toBeNull();
+    expect(f.scaleHandle).toEqual([f.bounds.x1, f.bounds.y1]);
+    expect(f.pivot).toEqual([(f.bounds.x0 + f.bounds.x1) / 2, (f.bounds.y0 + f.bounds.y1) / 2]);
+    expect(f.bounds.y0).toBeGreaterThan(800); // wraps the text on the road, not the spot where the name used to stand
   });
 
   it('gives a path its control points to drag and no scale or rotate handle', () => {

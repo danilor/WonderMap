@@ -1,6 +1,6 @@
 import { documentToJson } from '../../model/document';
 import type { MapDocument } from '../../model/types';
-import type { BuildResult } from './MapBuilder';
+import type { BuildResult } from '../../generator/MapBuilder';
 import { buildAvatar } from './maps/avatar';
 import { buildMiddleEarth } from './maps/middleEarth';
 import { buildWesteros } from './maps/westeros';

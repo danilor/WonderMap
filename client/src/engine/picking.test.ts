@@ -1,11 +1,11 @@
 import { getTheme, symbols } from '@wondermap/illustrations';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createDocument } from '../model/document';
-import { addLabel, addPath, addSymbols } from '../model/ops';
-import type { MapDocument } from '../model/types';
+import { addLabel, addPath, addSymbols, removeItems, setLabelPath, setLayer } from '../model/ops';
+import type { ItemRef, MapDocument } from '../model/types';
 import { stubTextMeasuring } from '../testing/fakeDom';
 import { labelBounds } from './labels';
-import { boundsOfItem, boundsOfItems, pickAt, pickInCircle, pickInRect, pickStack, unionBounds } from './picking';
+import { boundsOfEach, boundsOfItem, boundsOfItems, pickAt, pickInCircle, pickInRect, pickStack, unionBounds } from './picking';
 import { symbolBounds } from './symbols';
 
 // Symbols are picked by their drawn pixels, which needs a real canvas (covered by the browser tests).
@@ -156,6 +156,70 @@ describe('names enlarged while zoomed out', () => {
   });
 });
 
+describe('layers', () => {
+  const none = ['label', 'path', 'symbol'] as const;
+  const stacked = (): MapDocument => world();
+
+  it('never finds what is on a hidden layer', () => {
+    const doc = setLayer(stacked(), 'labels', { visible: false });
+    expect(pickStack(doc, 400, 300, 0).map((r) => r.id)).toEqual(['river', 'road']);
+    expect(pickInCircle(doc, 400, 300, 12, ['label'])).toEqual([]);
+    expect(pickInRect(doc, { x0: 50, y0: 50, x1: 1300, y1: 600 }, ['label'])).toEqual([]);
+  });
+
+  it('never finds what is on a locked layer, but still the rest', () => {
+    const doc = setLayer(stacked(), 'paths', { locked: true });
+    expect(pickStack(doc, 400, 300, 0).map((r) => r.id)).toEqual(['title']);
+    expect(pickAt(doc, 250, 300, 0, ['path'])).toBeNull();
+    expect(pickInCircle(doc, 400, 300, 12, ['path'])).toEqual([]);
+    expect(pickInRect(doc, { x0: 50, y0: 50, x1: 1300, y1: 600 }).map((r) => r.id).sort()).toEqual(['near', 'title']);
+  });
+
+  it('is not bothered by a layer that is only faded', () => {
+    const doc = setLayer(stacked(), 'paths', { opacity: 0.2 });
+    expect(pickStack(doc, 400, 300, 0).map((r) => r.id)).toEqual(['title', 'river', 'road']);
+  });
+
+  it('puts the symbols on the layer of their art', () => {
+    const doc = setLayer(stacked(), 'objects', { locked: true });
+    expect(pickInRect(doc, { x0: 1100, y0: 300, x1: 1300, y1: 500 }, none)).toEqual([]);
+    const unlocked = setLayer(doc, 'objects', { locked: false });
+    expect(pickInRect(unlocked, { x0: 1100, y0: 300, x1: 1300, y1: 500 }, none).map((r) => r.id)).toEqual(['near']);
+  });
+});
+
+describe('names on a path', () => {
+  const stacked = (): MapDocument => {
+    const doc = addPath(createDocument({ id: 'on-path', width: 2000, height: 1500, seed: 1 }), { id: 'flow', style: 'river', points: [[200, 800], [1400, 800]], width: 12 }).doc;
+    const named = addLabel(doc, { id: 'on', text: 'Silverrun', x: 50, y: 50, style: 'region', size: 40, rotation: 0, curve: 0, spacing: 0, color: null }).doc;
+    return setLabelPath(named, 'on', { pathId: 'flow', t: 0.5, offset: 0 });
+  };
+
+  it('is picked on its letters along the path and not where the label itself was left', () => {
+    const doc = stacked();
+    expect(pickStack(doc, 800, 800, 0, ['label']).map((r) => r.id)).toEqual(['on']);
+    expect(pickStack(doc, 50, 50, 0, ['label'])).toEqual([]);
+  });
+
+  it('is boxed around the letters', () => {
+    const doc = stacked();
+    const b = boundsOfItem(doc, { kind: 'label', id: 'on' })!;
+    expect(b.x0).toBeLessThan(800);
+    expect(b.x1).toBeGreaterThan(800);
+    expect(b.y0).toBeGreaterThan(700);
+    expect(b.y1).toBeLessThan(900);
+    expect(pickInRect(doc, { x0: 700, y0: 750, x1: 900, y1: 900 }, ['label']).map((r) => r.id)).toEqual(['on']);
+    expect(pickInRect(doc, { x0: 0, y0: 0, x1: 100, y1: 100 }, ['label'])).toEqual([]);
+  });
+
+  it('stays where its text was when the path is erased', () => {
+    const doc = removeItems(stacked(), ['flow']);
+    expect(doc.labels[0]!.onPath).toBeUndefined();
+    expect(pickStack(doc, 800, 800, 0, ['label']).map((r) => r.id)).toEqual(['on']);
+    expect(pickStack(doc, 50, 50, 0, ['label'])).toEqual([]);
+  });
+});
+
 describe('bounds', () => {
   const doc = world();
 
@@ -180,5 +244,22 @@ describe('bounds', () => {
     expect(all.x0).toBeLessThan(400);
     expect(all.x1).toBeGreaterThan(1500);
     expect(boundsOfItems(doc, [{ kind: 'path', id: 'ghost' }])).toBeNull();
+  });
+
+  it('are listed item by item in the order asked, leaving out what is missing', () => {
+    const refs: ItemRef[] = [
+      { kind: 'label', id: 'faraway' },
+      { kind: 'symbol', id: 'ghost' },
+      { kind: 'symbol', id: 'near' },
+      { kind: 'path', id: 'road' },
+      { kind: 'label', id: 'near' },
+    ];
+    expect(boundsOfEach(doc, refs)).toEqual([
+      boundsOfItem(doc, refs[0]!),
+      boundsOfItem(doc, refs[2]!),
+      boundsOfItem(doc, refs[3]!),
+    ]);
+    expect(boundsOfEach(doc, [])).toEqual([]);
+    expect(boundsOfEach(doc, refs, 0.25)[0]).toEqual(boundsOfItem(doc, refs[0]!, 0.25));
   });
 });

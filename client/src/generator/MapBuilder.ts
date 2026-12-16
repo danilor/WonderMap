@@ -2,13 +2,15 @@ import { brushById, pathStyleById, symbolById, terrainById } from '@wondermap/il
 import type { ResolvedSymbol } from '@wondermap/illustrations';
 import { combineSeed, createRng, lerp, resample } from '@wondermap/illustrations/kit';
 import type { Vec2 } from '@wondermap/illustrations/kit';
-import { createTerrainLayer, paintStroke, withTerrainId } from '../../model/terrainLayer';
-import { CELL, DEFAULT_SETTINGS, SCHEMA_VERSION } from '../../model/types';
-import type { MapDocument, MapLabel, MapPath, MapSettings, MapSymbol, Point, TerrainLayer } from '../../model/types';
+import { createTerrainLayer, paintStroke, withTerrainId } from '../model/terrainLayer';
+import { CELL, DEFAULT_SETTINGS, SCHEMA_VERSION } from '../model/types';
+import type { MapDocument, MapLabel, MapPath, MapSettings, MapSymbol, Point, TerrainLayer } from '../model/types';
 import { distanceField } from './distanceField';
+import { labelBox, siteLabelAnchor, symbolBox } from './footprint';
+import type { Side } from './footprint';
 import { ellipse, meander, organicLoop } from './geometry';
 import type { Polygon } from './geometry';
-import { estimateLabel, labelStyleOrThrow } from './labelExtent';
+import { labelStyleOrThrow } from './labelExtent';
 import { PointHash, keepoutAt, makeKeepout } from './occupancy';
 import type { Keepout } from './occupancy';
 import { areaRegion, ridgeRegion } from './regions';
@@ -50,6 +52,8 @@ export interface BuilderOptions {
   /** Symbols and names are drawn this many times larger than in the catalog: a big canvas wants bigger art. */
   unit: number;
   settings?: Partial<MapSettings>;
+  /** Start from this terrain (a generated world) instead of an empty sea. Its size must be the map's. */
+  terrain?: TerrainLayer;
 }
 
 export interface BuildResult {
@@ -142,7 +146,7 @@ export interface SiteOptions extends PlaceOptions {
   style?: string;
   labelSize?: number;
   /** Where the name goes. Default below. */
-  side?: 'below' | 'above' | 'left' | 'right';
+  side?: Side;
   dx?: number;
   dy?: number;
   curve?: number;
@@ -196,7 +200,7 @@ export class MapBuilder {
   constructor(opts: BuilderOptions) {
     if (opts.width % CELL !== 0 || opts.height % CELL !== 0) throw new Error(`The size of a map must be a multiple of ${CELL}.`);
     this.opts = opts;
-    this.layer = createTerrainLayer(opts.width, opts.height);
+    this.layer = opts.terrain ?? createTerrainLayer(opts.width, opts.height);
   }
 
   /* --------------------------------------------------------------------------------------- */
@@ -308,13 +312,6 @@ export class MapBuilder {
     return symbol;
   }
 
-  /** The box a symbol's drawing fills on the map. */
-  private box(def: ResolvedSymbol, x: number, y: number, scale: number): { cx: number; cy: number; halfW: number; halfH: number } {
-    const [w, h] = def.size;
-    const [ax, ay] = def.anchor;
-    return { cx: x + (0.5 - ax) * w * scale, cy: y + (0.5 - ay) * h * scale, halfW: (w * scale) / 2, halfH: (h * scale) / 2 };
-  }
-
   /** Puts one symbol on the map. Landmarks and settlements push scattered symbols away from themselves. */
   place(asset: string, x: number, y: number, o: PlaceOptions = {}): MapSymbol {
     const def = this.symbolOrThrow(asset);
@@ -323,7 +320,7 @@ export class MapBuilder {
     const symbol = this.addSymbol(def, x, y, scale, variant, o.flip ?? false, o.rotation ?? 0);
     const clear = o.clear ?? (def.layer === 'landmark' ? 1 : 0);
     if (clear > 0) {
-      const b = this.box(def, x, y, scale);
+      const b = symbolBox(def, x, y, scale);
       this.keepouts.push(makeKeepout(b.cx, b.cy, b.halfW * BOX_SHARE * clear, b.halfH * BOX_SHARE * clear));
     }
     return symbol;
@@ -349,14 +346,8 @@ export class MapBuilder {
     this.labels.push(label);
     if (o.clear !== false) {
       const wide = ['continent', 'region', 'sea', 'title'].includes(styleId);
-      const extent = estimateLabel(text, style, size, o.spacing ?? 0);
-      const halfW = extent.width / 2 + size * 0.25;
-      const halfH = (extent.ascent + extent.descent) / 2 + size * 0.15;
-      const rotation = o.rotation ?? 0;
-      const centre = (extent.descent - extent.ascent) / 2;
-      this.keepouts.push(
-        makeKeepout(x - Math.sin(rotation) * centre, y + Math.cos(rotation) * centre, halfW, halfH, rotation, o.clear ?? (wide ? 0.9 : 1)),
-      );
+      const b = labelBox(text, style, size, x, y, o.rotation ?? 0, o.spacing ?? 0);
+      this.keepouts.push(makeKeepout(b.cx, b.cy, b.halfW, b.halfH, b.rotation, o.clear ?? (wide ? 0.9 : 1)));
     }
     return label;
   }
@@ -368,21 +359,7 @@ export class MapBuilder {
     if (name === null) return symbol;
     const style = labelStyleOrThrow(o.style ?? siteStyle(asset));
     const size = o.labelSize ?? style.size * this.opts.unit;
-    const scale = symbol.scale;
-    const [w, h] = def.size;
-    const ay = def.anchor[1];
-    const top = y - ay * h * scale;
-    const bottom = y + (1 - ay) * h * scale;
-    const extent = estimateLabel(name, style, size, o.spacing ?? 0);
-    const side = o.side ?? 'below';
-    let lx = x;
-    let ly = bottom + size * 0.78;
-    if (side === 'above') ly = top - size * 0.3;
-    if (side === 'left' || side === 'right') {
-      const sign = side === 'left' ? -1 : 1;
-      lx = x + sign * ((w * scale) / 2 * 0.62 + extent.width / 2 + size * 0.3);
-      ly = y - h * scale * 0.2 + size * 0.3;
-    }
+    const [lx, ly] = siteLabelAnchor(def, x, y, symbol.scale, name, style, size, o.side, o.spacing ?? 0);
     this.label(name, lx + (o.dx ?? 0), ly + (o.dy ?? 0), { style: o.style ?? siteStyle(asset), size, curve: o.curve, spacing: o.spacing });
     return symbol;
   }

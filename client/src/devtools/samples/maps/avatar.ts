@@ -1,7 +1,7 @@
-import { MapBuilder } from '../MapBuilder';
-import type { BuildResult } from '../MapBuilder';
-import { circle, ellipse } from '../geometry';
-import type { Polygon } from '../geometry';
+import { MapBuilder } from '../../../generator/MapBuilder';
+import type { BuildResult } from '../../../generator/MapBuilder';
+import { circle, ellipse } from '../../../generator/geometry';
+import type { Polygon } from '../../../generator/geometry';
 
 /**
  * The world of Avatar: The Last Airbender, drawn from memory of the series' map: the Fire Nation islands in the west,

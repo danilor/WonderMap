@@ -12,9 +12,9 @@ import { useRenderLoop } from './useRenderLoop';
 
 /**
  * The canvas area of the editor: the map, the tool overlay, the "+" edge buttons and the label text box.
- * `avoid` is the card floating over the map (the Inspector), which the "+" buttons keep clear of.
+ * `avoid` lists the cards floating over the map (the Inspector, the Layers panel), which the "+" buttons keep clear of.
  */
-export function MapView({ onExpand, avoid }: { onExpand(side: Side): void; avoid: Rect | null }) {
+export function MapView({ onExpand, avoid }: { onExpand(side: Side): void; avoid: readonly Rect[] }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);

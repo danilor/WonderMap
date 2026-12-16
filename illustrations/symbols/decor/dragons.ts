@@ -56,7 +56,7 @@ const DRAGONS: readonly SkyDragon[] = [
     foreLegs: true,
     hindLeg: 4.4,
     tail: 'barb',
-    head: { horns: 'ram', maw: DRAGON_SKINS.ember.glow },
+    head: { horns: 'ram', maw: DRAGON_SKINS.ember.glow, glow: true },
     glow: true,
   },
   // Stocky gold dragon stooping with its wings swept far back.

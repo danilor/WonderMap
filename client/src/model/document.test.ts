@@ -13,7 +13,7 @@ import {
 } from './document';
 import { addLabel, addPath, addSymbols } from './ops';
 import { paintStroke, terrainAt, withTerrainId } from './terrainLayer';
-import { CELL, LIMITS, SCHEMA_VERSION } from './types';
+import { CELL, LIMITS, MAX_PATH_OFFSET, SCHEMA_VERSION } from './types';
 import type { MapDocument } from './types';
 
 /** A small map with one island and one of everything on it. */
@@ -77,8 +77,8 @@ describe('expansion', () => {
     expect(validateExpansion(doc, NO_EXPANSION)).toBeNull();
     expect(validateExpansion(doc, { left: 400, top: 0, right: 0, bottom: 0 })).toBeNull();
     expect(validateExpansion(doc, { left: -1800, top: 0, right: 0, bottom: 0 })).toMatch(/smaller/);
-    expect(validateExpansion(doc, { left: 9000, top: 0, right: 0, bottom: 0 })).toMatch(/exceed/);
-    expect(validateExpansion({ width: 9000, height: 9000 }, { left: 100, top: 0, right: 0, bottom: 0 })).toMatch(/too large/);
+    expect(validateExpansion(doc, { left: 15_000, top: 0, right: 0, bottom: 0 })).toMatch(/exceed/);
+    expect(validateExpansion({ width: 15_000, height: 15_000 }, { left: 100, top: 0, right: 0, bottom: 0 })).toMatch(/too large/);
   });
 
   it('adds sea around the map and keeps every item in the same place relative to the land', () => {
@@ -133,7 +133,7 @@ describe('save and load', () => {
   it('rejects terrain that does not match the map size, and maps that are too large', () => {
     const saved = JSON.parse(documentToJson(sampleDocument()));
     expect(() => parseDocument({ ...saved, terrain: { ...saved.terrain, cols: 3 } })).toThrow(/does not match/);
-    expect(() => parseDocument({ ...saved, width: 10_000, height: 10_000 })).toThrow(/too large/);
+    expect(() => parseDocument({ ...saved, width: 16_000, height: 16_000 })).toThrow(/too large/);
   });
 
   it('cleans up untrusted data instead of trusting it', () => {
@@ -176,5 +176,65 @@ describe('save and load', () => {
     expect(doc.name).toBe('Untitled World');
     expect(doc.terrain.data).toHaveLength((800 / CELL) * (600 / CELL));
     expect(doc.id).toMatch(/^[0-9a-z]{12}$/);
+    expect(doc.layers).toBeUndefined();
+    expect(doc.settings).toMatchObject({ gridKind: 'square', gridScale: 1, gridUnit: 'cells' });
+  });
+});
+
+describe('grid settings', () => {
+  it('keeps the kind and the scale, and cleans up nonsense', () => {
+    const saved = JSON.parse(documentToJson(sampleDocument()));
+    const hex = parseDocument({ ...saved, settings: { ...saved.settings, gridKind: 'hex-flat', gridScale: 6, gridUnit: ' miles ' } });
+    expect(hex.settings).toMatchObject({ gridKind: 'hex-flat', gridScale: 6, gridUnit: 'miles' });
+    const bad = parseDocument({ ...saved, settings: { gridKind: 'triangles', gridScale: -4, gridUnit: '   ' } });
+    expect(bad.settings).toMatchObject({ gridKind: 'square', gridScale: 0.001, gridUnit: 'cells' });
+    expect(parseDocument({ ...saved, settings: { gridUnit: 'x'.repeat(99) } }).settings.gridUnit).toHaveLength(24);
+  });
+});
+
+describe('layers', () => {
+  it('stores only the layers that differ from the default', () => {
+    const doc = { ...sampleDocument(), layers: { paths: { visible: true, locked: true, opacity: 1 }, labels: { visible: false, locked: false, opacity: 0.4 } } };
+    const back = documentFromJson(documentToJson(doc));
+    expect(back.layers).toEqual(doc.layers);
+    const plain = JSON.parse(documentToJson(sampleDocument()));
+    expect('layers' in plain).toBe(false);
+  });
+
+  it('cleans up untrusted layer data', () => {
+    const saved = JSON.parse(documentToJson(sampleDocument()));
+    const doc = parseDocument({
+      ...saved,
+      layers: { terrain: { opacity: 7 }, ground: { visible: false }, objects: { visible: true, locked: false, opacity: 1 }, sky: { visible: false }, air: 'nope', labels: { locked: 'yes' } },
+    });
+    expect(doc.layers).toEqual({ ground: { visible: false, locked: false, opacity: 1 } });
+    expect(parseDocument({ ...saved, layers: { terrain: { opacity: -3 } } }).layers).toEqual({ terrain: { visible: true, locked: false, opacity: 0 } });
+    expect(parseDocument({ ...saved, layers: 5 }).layers).toBeUndefined();
+  });
+});
+
+describe('names that follow a path', () => {
+  const withAnchor = (anchor: unknown) => {
+    const saved = JSON.parse(documentToJson(sampleDocument()));
+    return parseDocument({ ...saved, labels: [{ ...saved.labels[0], onPath: anchor }] });
+  };
+
+  it('keeps the anchor of a path that exists', () => {
+    const doc = withAnchor({ pathId: 'pth', t: 0.25, offset: -12 });
+    expect(doc.labels[0]!.onPath).toEqual({ pathId: 'pth', t: 0.25, offset: -12 });
+    expect(documentFromJson(documentToJson(doc)).labels[0]!.onPath).toEqual({ pathId: 'pth', t: 0.25, offset: -12 });
+  });
+
+  it('clamps the anchor', () => {
+    expect(withAnchor({ pathId: 'pth', t: 9, offset: -99999 }).labels[0]!.onPath).toEqual({ pathId: 'pth', t: 1, offset: -MAX_PATH_OFFSET });
+    expect(withAnchor({ pathId: 'pth' }).labels[0]!.onPath).toEqual({ pathId: 'pth', t: 0.5, offset: 0 });
+  });
+
+  it('lets a name go when its path is missing or the anchor is malformed', () => {
+    for (const anchor of [{ pathId: 'gone', t: 0.5, offset: 0 }, { pathId: '' }, { t: 0.5 }, 'pth', null]) {
+      const label = withAnchor(anchor).labels[0]!;
+      expect(label.onPath).toBeUndefined();
+      expect(label).toMatchObject({ text: 'Aldoria', x: 400, y: 200 });
+    }
   });
 });

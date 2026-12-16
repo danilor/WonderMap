@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDocument } from './document';
+import { TEXT_MIDDLE } from './labelPath';
 import {
   addLabel,
   addPath,
@@ -12,6 +13,9 @@ import {
   removeItems,
   renameDocument,
   reorderItems,
+  resetLayers,
+  setLabelPath,
+  setLayer,
   setLook,
   updateLabels,
   updatePaths,
@@ -209,6 +213,124 @@ describe('map properties', () => {
   });
 });
 
+describe('layers', () => {
+  it('hides, locks and fades a layer and leaves the original alone', () => {
+    const doc = populated();
+    const hidden = setLayer(doc, 'objects', { visible: false });
+    expect(hidden.layers).toEqual({ objects: { visible: false, locked: false, opacity: 1 } });
+    expect(doc.layers).toBeUndefined();
+    const more = setLayer(setLayer(hidden, 'objects', { locked: true }), 'labels', { opacity: 0.5 });
+    expect(more.layers).toEqual({ objects: { visible: false, locked: true, opacity: 1 }, labels: { visible: true, locked: false, opacity: 0.5 } });
+  });
+
+  it('clamps the opacity', () => {
+    expect(setLayer(populated(), 'air', { opacity: 4 })).toEqual(populated());
+    expect(setLayer(populated(), 'air', { opacity: -1 }).layers).toEqual({ air: { visible: true, locked: false, opacity: 0 } });
+  });
+
+  it('forgets a layer that is back at its default, and the whole record once nothing is left', () => {
+    const doc = setLayer(setLayer(populated(), 'terrain', { locked: true }), 'paths', { opacity: 0.2 });
+    const back = setLayer(doc, 'terrain', { locked: false });
+    expect(back.layers).toEqual({ paths: { visible: true, locked: false, opacity: 0.2 } });
+    expect('layers' in setLayer(back, 'paths', { opacity: 1 })).toBe(false);
+  });
+
+  it('returns the same document when nothing changes', () => {
+    const doc = populated();
+    expect(setLayer(doc, 'ground', { visible: true, locked: false, opacity: 1 })).toBe(doc);
+    const locked = setLayer(doc, 'ground', { locked: true });
+    expect(setLayer(locked, 'ground', { locked: true })).toBe(locked);
+  });
+
+  it('puts every layer back at once, and leaves a map that never used layers alone', () => {
+    const doc = populated();
+    expect(resetLayers(doc)).toBe(doc);
+    const messy = setLayer(setLayer(setLayer(doc, 'terrain', { locked: true }), 'paths', { opacity: 0.2 }), 'air', { visible: false });
+    const clean = resetLayers(messy);
+    expect('layers' in clean).toBe(false);
+    expect(clean.symbols).toBe(messy.symbols);
+    expect(messy.layers).toBeDefined();
+  });
+});
+
+describe('names that follow a path', () => {
+  /** The river `p1` runs (0,0) → (10,10) → (20,0); `l1` is a plain name. */
+  const followed = (): MapDocument => setLabelPath(populated(), 'l1', { pathId: 'p1', t: 0.5, offset: 0 }, { x: 10, y: 10 });
+
+  it('attaches a name to a path and moves it to where the text stands', () => {
+    const doc = followed();
+    expect(doc.labels[0]).toMatchObject({ x: 10, y: 10, onPath: { pathId: 'p1', t: 0.5, offset: 0 } });
+    expect(populated().labels[0]!.onPath).toBeUndefined();
+  });
+
+  it('ignores unknown labels and paths', () => {
+    const doc = populated();
+    expect(setLabelPath(doc, 'ghost', { pathId: 'p1', t: 0, offset: 0 })).toBe(doc);
+    expect(setLabelPath(doc, 'l1', { pathId: 'ghost', t: 0, offset: 0 })).toBe(doc);
+  });
+
+  it('lets a name go, keeping its place and optionally turning it', () => {
+    const arched = updateLabels(followed(), ['l1'], { curve: 0.6 });
+    const detached = setLabelPath(arched, 'l1', null, { x: 7, y: 8, rotation: 0.3 });
+    expect(detached.labels[0]).toMatchObject({ x: 7, y: 8, rotation: 0.3, curve: 0 });
+    expect('onPath' in detached.labels[0]!).toBe(false);
+    expect('onPath' in setLabelPath(followed(), 'l1', null).labels[0]!).toBe(false);
+    expect(setLabelPath(arched, 'l1', null).labels[0]!.curve).toBe(0.6);
+  });
+
+  it('leaves the name standing on the line where the text was when the path is deleted', () => {
+    const long = addPath(populated(), { ...path('long'), points: [[0, 0], [400, 0]] }).doc;
+    const doc = removeItems(updateLabels(setLabelPath(long, 'l1', { pathId: 'long', t: 0.5, offset: 0 }), ['l1'], { curve: 0.4 }), ['long']);
+    expect(ids(doc.paths)).toEqual(['p1']);
+    expect(doc.labels[0]!.onPath).toBeUndefined();
+    expect(doc.labels[0]!.curve).toBe(0);
+    // The name is anchored on its baseline, a little below the middle of its letters.
+    expect(doc.labels[0]!.x).toBeCloseTo(200);
+    expect(doc.labels[0]!.y).toBeCloseTo(TEXT_MIDDLE * 32);
+  });
+
+  it('leaves the name beside the line when it was offset', () => {
+    const diagonal = addPath(populated(), { ...path('diag'), points: [[0, 0], [300, 300]] }).doc;
+    const doc = removeItems(setLabelPath(diagonal, 'l1', { pathId: 'diag', t: 0.25, offset: 20 }), ['diag']);
+    const width = 5 * 32 * 0.55; // the model's guess for the width of 'Label'
+    const along = (width / 2 + 0.25 * (Math.hypot(300, 300) - width)) * Math.SQRT1_2;
+    const angle = Math.PI / 4;
+    const down = 20 + TEXT_MIDDLE * 32;
+    expect(doc.labels[0]!.rotation).toBeCloseTo(angle);
+    expect(doc.labels[0]!.x).toBeCloseTo(along - Math.sin(angle) * down);
+    expect(doc.labels[0]!.y).toBeCloseTo(along + Math.cos(angle) * down);
+  });
+
+  it('removes the name with its path when both are deleted', () => {
+    const doc = removeItems(followed(), ['p1', 'l1']);
+    expect(doc.labels).toEqual([]);
+  });
+
+  it('deleting the name keeps the path', () => {
+    expect(ids(removeItems(followed(), ['l1']).paths)).toEqual(['p1']);
+  });
+
+  it('copies a name with its path, so the copy follows the copy', () => {
+    const out = duplicateItems(followed(), ['l1', 'p1']);
+    const copyPath = out.doc.paths.find((p) => out.ids.includes(p.id))!;
+    const copy = out.doc.labels.find((l) => out.ids.includes(l.id))!;
+    expect(copy.onPath).toEqual({ pathId: copyPath.id, t: 0.5, offset: 0 });
+    expect(out.ids).toHaveLength(2);
+  });
+
+  it('copies a name on its own onto the next line of the same path', () => {
+    const out = duplicateItems(followed(), ['l1']);
+    const copy = out.doc.labels.find((l) => out.ids.includes(l.id))!;
+    expect(copy.onPath).toEqual({ pathId: 'p1', t: 0.5, offset: 32 });
+    expect(out.doc.labels[0]!.onPath!.offset).toBe(0);
+  });
+
+  it('copies a name in place when the copy is not shifted', () => {
+    const out = duplicateItems(followed(), ['l1'], [0, 0]);
+    expect(out.doc.labels.find((l) => out.ids.includes(l.id))!.onPath).toEqual({ pathId: 'p1', t: 0.5, offset: 0 });
+  });
+});
+
 describe('time stamps', () => {
   it('every edit refreshes updatedAt', () => {
     const doc = populated();
@@ -226,6 +348,8 @@ describe('time stamps', () => {
       updateSettings(doc, { grid: true }),
       setLook(doc, { frameId: 'none' }),
       renameDocument(doc, 'Another name'),
+      setLayer(doc, 'air', { visible: false }),
+      setLabelPath(doc, 'l1', { pathId: 'p1', t: 0.5, offset: 0 }),
     ];
     for (const out of edits) expect(out.updatedAt).toBe('2031-05-06T07:08:09.000Z');
     expect(doc.updatedAt).not.toBe('2031-05-06T07:08:09.000Z');

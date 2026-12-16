@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import { fontList, getTheme, labelStyleById, labelStyles, pathStyleById, pathStyles, symbolById } from '@wondermap/illustrations';
 import { Slider } from '../../components/Slider';
-import { duplicateItems, refsOf, removeItems, reorderItems, updateLabels, updatePaths, updateSymbols } from '../../model/ops';
-import type { MapLabel, MapPath, MapSymbol, Rect } from '../../model/types';
+import { followedPath, followPath, middleOf, pathToFollow, placeOffPath } from '../../engine/labelPaths';
+import { duplicateItems, refsOf, removeItems, reorderItems, setLabelPath, updateLabels, updatePaths, updateSymbols } from '../../model/ops';
+import { MAX_PATH_OFFSET } from '../../model/types';
+import type { LabelPathAnchor, MapLabel, MapPath, MapSymbol, Rect } from '../../model/types';
 import { useEditor } from '../../store/editorStore';
 import { burstEdit, flushBurst } from '../burst';
 import { useBoxReport } from '../useBoxReport';
@@ -172,11 +174,14 @@ function LabelFields({ labels }: { labels: MapLabel[] }) {
   const single = labels.length === 1;
   const ids = labels.map((l) => l.id);
   const theme = getTheme(useEditor((s) => s.doc.themeId));
+  const paths = useEditor((s) => s.doc.paths);
   const [draft, setDraft] = useState<string | null>(null);
   const edit = (patch: Partial<MapLabel> | ((l: MapLabel) => Partial<MapLabel>)) => burstEdit((doc) => updateLabels(doc, ids, patch));
   const style = labelStyleById.get(first.style);
   const autoColor = style?.color ?? theme.label.color;
   const fontName = fontList.find((f) => f.id === style?.font)?.name;
+  // Curve and rotation only mean something to a name that stands on its own: one on a line takes its shape from the line.
+  const standing = labels.find((l) => !followedPath(l, paths)) ?? null;
 
   return (
     <>
@@ -220,9 +225,14 @@ function LabelFields({ labels }: { labels: MapLabel[] }) {
         </select>
       </div>
       <Slider label="Text size" value={Math.round(first.size)} min={6} max={300} step={1} format={(v) => `${v} px`} onChange={(v) => edit({ size: v })} />
-      <Slider label="Curve" value={Number(first.curve.toFixed(2))} min={-1} max={1} step={0.05} format={(v) => (v === 0 ? 'straight' : v.toFixed(2))} onChange={(v) => edit({ curve: v })} />
-      <Slider label="Rotation" value={Math.round(first.rotation * DEG)} min={-180} max={180} step={1} format={(v) => `${v}°`} onChange={(v) => edit({ rotation: v / DEG })} />
+      {standing && (
+        <>
+          <Slider label="Curve" value={Number(standing.curve.toFixed(2))} min={-1} max={1} step={0.05} format={(v) => (v === 0 ? 'straight' : v.toFixed(2))} onChange={(v) => edit({ curve: v })} />
+          <Slider label="Rotation" value={Math.round(standing.rotation * DEG)} min={-180} max={180} step={1} format={(v) => `${v}°`} onChange={(v) => edit({ rotation: v / DEG })} />
+        </>
+      )}
       <Slider label="Letter spacing" value={Number(first.spacing.toFixed(2))} min={-0.1} max={1} step={0.01} format={(v) => v.toFixed(2)} onChange={(v) => edit({ spacing: v })} />
+      {single && <FollowFields label={first} />}
       <div className="wm-field d-flex align-items-center gap-2">
         <label className="wm-field-label" htmlFor="inspector-label-color">
           Color
@@ -232,6 +242,76 @@ function LabelFields({ labels }: { labels: MapLabel[] }) {
           Auto
         </button>
       </div>
+    </>
+  );
+}
+
+/** Puts a name on a river or road, or takes it off again, and lets the name be slid along the line and moved across it. */
+function FollowFields({ label }: { label: MapLabel }) {
+  const doc = useEditor((s) => s.doc);
+  const line = followedPath(label, doc.paths);
+  const anchor = label.onPath;
+
+  const follow = () => {
+    flushBurst();
+    const s = useEditor.getState();
+    const current = s.doc.labels.find((l) => l.id === label.id);
+    const middle = current && middleOf(current);
+    const target = middle && pathToFollow(s.doc, middle.x, middle.y);
+    if (middle && target) s.commit(followPath(s.doc, label.id, target.id, middle.x, middle.y));
+  };
+  const detach = () => {
+    flushBurst();
+    const s = useEditor.getState();
+    const current = s.doc.labels.find((l) => l.id === label.id);
+    const path = current && followedPath(current, s.doc.paths);
+    const place = current && path ? placeOffPath(current, path, getTheme(s.doc.themeId)) : null;
+    s.commit(setLabelPath(s.doc, label.id, null, place ?? undefined));
+  };
+  const adjust = (patch: Partial<Omit<LabelPathAnchor, 'pathId'>>) =>
+    burstEdit((d) => {
+      const current = d.labels.find((l) => l.id === label.id)?.onPath;
+      return current ? setLabelPath(d, label.id, { ...current, ...patch }) : d;
+    });
+
+  if (!line || !anchor) {
+    const middle = middleOf(label);
+    const near = pathToFollow(doc, middle.x, middle.y);
+    return (
+      <div className="wm-field">
+        <button
+          type="button"
+          className="btn btn-sm btn-outline-light w-100"
+          disabled={!near}
+          title={near ? 'Run the name along the nearest river or road' : 'Draw a river or road first'}
+          data-testid="label-follow-nearest"
+          onClick={follow}
+        >
+          <i className="bi bi-bezier2 me-1" />
+          Follow the nearest river or road
+        </button>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="wm-field d-flex align-items-center justify-content-between gap-2">
+        <span className="wm-field-label">Runs along · {pathStyleById.get(line.style)?.name ?? 'line'}</span>
+        <button type="button" className="btn btn-sm btn-outline-light" title="Let the name stand on its own again" data-testid="label-detach" onClick={detach}>
+          <i className="bi bi-x-lg me-1" />
+          Detach
+        </button>
+      </div>
+      <Slider label="Along the line" value={Math.round(anchor.t * 100)} min={0} max={100} step={1} format={(v) => `${v}%`} onChange={(v) => adjust({ t: v / 100 })} />
+      <Slider
+        label="Across the line"
+        value={Math.round(anchor.offset)}
+        min={-MAX_PATH_OFFSET}
+        max={MAX_PATH_OFFSET}
+        step={1}
+        format={(v) => (v === 0 ? 'on the line' : v > 0 ? `${v} px below` : `${-v} px above`)}
+        onChange={(v) => adjust({ offset: v })}
+      />
     </>
   );
 }

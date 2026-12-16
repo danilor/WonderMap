@@ -74,6 +74,8 @@ export function useHotkeys(onSave: () => void): void {
         s.zoomBy(1.25);
       } else if (key === '-' || key === '_') {
         s.zoomBy(0.8);
+      } else if (key === 'l') {
+        s.setLayersOpen(!s.layersOpen);
       } else {
         return;
       }

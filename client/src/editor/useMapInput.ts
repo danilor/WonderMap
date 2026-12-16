@@ -149,8 +149,7 @@ export function useMapInput(containerRef: RefObject<HTMLDivElement | null>, tool
 
     const onDouble = (e: MouseEvent) => {
       if ((e.target as HTMLElement).closest('[data-map-chrome]')) return;
-      const s = store();
-      if (s.tool === 'select') tools.select.doubleClick?.(info(e));
+      tools[store().tool].doubleClick?.(info(e));
     };
 
     const onWheel = (e: WheelEvent) => {

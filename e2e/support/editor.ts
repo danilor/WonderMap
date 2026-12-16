@@ -2,14 +2,16 @@ import { expect } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import type { Library } from './library';
 
-export type ToolName = 'select' | 'pan' | 'terrain' | 'symbol' | 'path' | 'label' | 'eraser';
+export type ToolName = 'select' | 'pan' | 'terrain' | 'symbol' | 'path' | 'label' | 'eraser' | 'ruler';
 
 /** A spot on the map view as fractions (0..1) of its width and height. The map is centred, so the middle part is always map. */
 export type Spot = readonly [fx: number, fy: number];
 
 export interface NewWorld {
   name: string;
-  preset?: 'region' | 'world' | 'continent' | 'square';
+  preset?: 'region' | 'world' | 'continent' | 'square' | 'huge' | 'giant';
+  /** Typed into the custom size fields instead of picking a preset. */
+  size?: { width: number; height: number };
   theme?: 'wonder' | 'parchment';
 }
 
@@ -43,12 +45,17 @@ export class Editor {
   }
 
   /** Creates a world through the "New world" dialog and returns its id once the editor shows it. */
-  async createWorld({ name, preset, theme }: NewWorld): Promise<string> {
+  async createWorld({ name, preset, size, theme }: NewWorld): Promise<string> {
     const { page } = this;
     await page.goto('/#/');
     await page.getByTestId('new-world').click();
     await page.getByTestId('new-name').fill(name);
     if (preset) await page.getByTestId(`preset-${preset}`).click();
+    if (size) {
+      await page.getByTestId('preset-custom').click();
+      await page.getByTestId('custom-width').fill(String(size.width));
+      await page.getByTestId('custom-height').fill(String(size.height));
+    }
     if (theme) await page.getByTestId(`new-theme-${theme}`).click();
     await page.getByTestId('new-create').click();
     return this.untilOpen();
@@ -85,6 +92,11 @@ export class Editor {
     await this.page.mouse.move(x, y);
     await this.page.mouse.down();
     await this.page.mouse.up();
+  }
+
+  async doubleClick([fx, fy]: Spot): Promise<void> {
+    const [x, y] = await this.pixel(fx, fy);
+    await this.page.mouse.dblclick(x, y);
   }
 
   async drag(stroke: readonly Spot[], steps = 6): Promise<void> {

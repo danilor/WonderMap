@@ -12,9 +12,9 @@ const LABELS: Record<Side, string> = {
 
 /**
  * The round "+" buttons next to each edge of the map that open the Add Canvas dialog.
- * `avoid` is a card floating over the map (the Inspector): the chips keep out from under it.
+ * `avoid` lists the cards floating over the map (the Inspector, the Layers panel): the chips keep out from under them.
  */
-export function EdgeChips({ onExpand, avoid }: { onExpand(side: Side): void; avoid: Rect | null }) {
+export function EdgeChips({ onExpand, avoid }: { onExpand(side: Side): void; avoid: readonly Rect[] }) {
   const camera = useEditor((s) => s.camera);
   const viewport = useEditor((s) => s.viewport);
   const mapWidth = useEditor((s) => s.doc.width);

@@ -72,10 +72,12 @@ Gondor and Mordor with Mount Doom, then Rhûn, Khand and Harad. Parchment theme,
 | **Stamps** | **247** symbols in 11 categories: mountains, hills and rocky crags; forests and trees; vegetation and farmland; desert; volcanoes and caverns; settlements (hamlets to castles, ports, shipyards and fishing villages); the sea (ships, shipwrecks, a wrecked shipyard, sea serpents, a kraken); ice; swamp; landmarks (towers, bridges, temples, camps, graveyards, ruined columns, signposts, battlefields and a dragon's lair); and map decor (compass roses, scale bar, clouds, flying dragons). Each stamp can be resized, rotated, flipped and re-rolled to another look. |
 | **Scatter brushes** | **63** brushes paint a whole forest, mountain range, dune field, vineyard or reed bed in one stroke, with an adjustable radius and random size, flip and look. |
 | **Paths** | Rivers, roads, trails, borders and sea routes: drag to draw, then select the line to reshape it. |
-| **Names** | 12 lettering styles (continent, region, city, town, village, sea, mountain, wild, landmark, ancient, dungeon, title) in 7 fantasy fonts, with curved text, size, rotation and letter spacing. |
+| **Names** | 12 lettering styles (continent, region, city, town, village, sea, mountain, wild, landmark, ancient, dungeon, title) in 7 fantasy fonts, with curved text, size, rotation and letter spacing. A name can also **run along a river or road**, bending with every curve; slide it along the line or to either side of it. |
 | **More canvas** | Grow the map on any side at any time (top bar button or the **+** handles on the map edges). The new area is open sea and nothing you painted moves. |
-| **Select and edit** | Click, drag a box, move, scale, rotate, duplicate, reorder and delete. Undo and redo (100 steps) cover everything, even adding canvas. |
-| **Looks** | Two themes (*Wonder* — rich colour; *Parchment* — aged paper), three borders (none, simple, ornate), an optional grid, and switches for beaches, shallows and coast roughness. |
+| **Select and edit** | Click, drag a box, move, scale, rotate, duplicate, reorder and delete. A selection of several things gets a **box with handles**: a corner scales everything together, the round handle turns it. Undo and redo (100 steps) cover everything, even adding canvas. |
+| **Layers** | The picture is made of seven layers: land, ground decals, rivers and roads, objects, landmarks, flying things and names. The **Layers** panel (`L`) hides, locks or fades each one. A locked layer stays in view but cannot be picked, painted on or added to; hidden layers are also left out of exports. |
+| **Looks** | Two themes (*Wonder* — rich colour; *Parchment* — aged paper), three borders (none, simple, ornate), an optional grid of squares or hexagons (flat or pointed top) with a scale such as *1 cell = 6 miles*, and switches for beaches, shallows and coast roughness. |
+| **Ruler** | Click the corners of a route and read its length in the unit of the map scale, in grid cells and in pixels. Nothing is added to the map. |
 | **Export** | The **whole map** as PNG, JPEG or WebP at ×0.5 to ×4 (up to 64 megapixels), with or without the grid. |
 | **Save and share** | Autosave to the Node backend, a library with thumbnails, project files (`.wondermap.json`) you can download and open again, and four [example maps](#example-maps) to open as a copy (the sample world Aldoria and three fan tributes: Avatar, Game of Thrones and The Lord of the Rings). |
 
@@ -134,6 +136,27 @@ npm start       # http://localhost:4000
 | `BODY_LIMIT` | `40mb` | server — largest request body |
 | `WONDERMAP_API` | `http://localhost:4000` | Vite dev server — where `/api` is proxied |
 
+### Docker
+
+The `Dockerfile` builds an image (Node 24 on Alpine) that runs the same single process as `npm start`: the app and the
+API on port 4000.
+
+```bash
+docker build -t wondermap .
+docker run -d --name wondermap -p 127.0.0.1:4000:4000 -v wondermap-data:/data wondermap
+```
+
+Open <http://localhost:4000>.
+
+* **Maps are stored in `/data`** (the image sets `DATA_DIR=/data`). Keep a volume there, as above, or they are lost with
+  the container. To use a folder of your own, mount it with `-v /path/to/maps:/data`; the server runs as the `node`
+  user (uid 1000), so that folder must be writable by it.
+* **No login:** the example publishes the port on `127.0.0.1` only. Publish it on other addresses only behind something
+  that adds authentication.
+* The server variables above can be set with `-e` (for example `-e BODY_LIMIT=80mb`). If you change `PORT`, publish that
+  port instead of 4000.
+* `docker build --build-arg NODE_VERSION=22 -t wondermap .` uses another Node version (20.19 or newer).
+
 ## Using the editor
 
 1. **New world** on the title screen: choose a name, a size and a look. Or open the **Sample world** or one
@@ -144,11 +167,14 @@ npm start       # http://localhost:4000
    brush to spray a forest or a mountain range. The *Random size / flip / look* chips keep it natural.
 4. **Paths** (`P`): drag to draw a river, road, trail, border or sea route.
 5. **Text** (`T`): click on the map, type a name and press `Enter`. The *Curve* slider bends it along
-   an arc, which is how seas and mountain ranges are usually named.
+   an arc, which is how seas and mountain ranges are usually named. Switch on *Follow a river or road*
+   and click close to a line to make the name run along it.
 6. **Select** (`V`): click or drag a box to pick things, then move, resize, rotate, duplicate or delete
    them. The panel next to the map shows the properties of the selection.
-7. Need more room? **Add canvas** (top bar, or the **+** handles on the edges of the map).
-8. **Export** saves the whole map as an image. **Style** changes the theme, border and coastline options.
+7. **Layers** (`L`) hides, locks or fades the land, the decals, the rivers and roads, the objects, the
+   landmarks, the flying things or the names. The **Ruler** (`R`) measures a route in the scale of the map.
+8. Need more room? **Add canvas** (top bar, or the **+** handles on the edges of the map).
+9. **Export** saves the whole map as an image. **Style** changes the theme, border, grid and coastline options.
 
 Your work is saved automatically (the top bar shows *Saving…* / *Saved*).
 
@@ -160,15 +186,21 @@ Your work is saved automatically (the top bar shows *Saving…* / *Saved*).
 | `B` | Land & sea brush | `S` | Stamps and scatter brushes |
 | `P` | Paths | `T` | Text |
 | `E` | Eraser | `[` / `]` | Smaller / larger brush |
+| `R` | Ruler | `L` | Layers panel |
 | `Ctrl+Z` | Undo | `Ctrl+Y` or `Ctrl+Shift+Z` | Redo |
 | `Ctrl+S` | Save now | `F` or `Home` | Show the whole map |
 | `+` / `-` | Zoom | Mouse wheel | Zoom at the pointer |
 | `Space`+drag, middle or right mouse | Pan with any tool | Two-finger pinch | Zoom (touch screens) |
 
 With the **Select** tool: `Shift`+click adds to the selection, `Alt`+drag moves a copy, double-click
-renames a name or adds/removes a point on a path, arrows nudge by 1 px (`Shift`: 10 px), `Ctrl+D`
-duplicates, `Ctrl+A` selects everything, `PgUp` / `PgDn` bring to front / send to back, `Delete`
-removes, `Esc` clears the selection.
+renames a name or adds/removes a point on a path, arrows nudge by 1 px (`Shift`: 10 px; a name on a
+river slides along it), `Ctrl+D` duplicates, `Ctrl+A` selects everything that is not hidden or locked,
+`PgUp` / `PgDn` bring to front / send to back, `Delete` removes, `Esc` clears the selection. With
+several things selected, drag a corner of their box to scale them all about the opposite corner, or the
+round handle above it to turn them about the middle (`Shift` snaps to 15°).
+
+With the **Ruler** (`R`): click the corners of a route, then double-click or press `Enter` to finish;
+`Backspace` takes back the last corner and `Esc` clears the line.
 
 ## Project layout
 
@@ -176,7 +208,8 @@ removes, `Esc` clears the selection.
 WonderMap/
 ├── README.md  PLAN.md  TECH.md   Project docs (start here)
 ├── ASSETS.md                     A picture of every asset (generated: npm run assets)
-├── illustrations/                ALL generated art: terrain, symbols, brushes, paths, labels, themes, frames, fonts
+├── Dockerfile  .dockerignore     Container image of the production build (see Docker above)
+├── illustrations/                 ALL generated art: terrain, symbols, brushes, paths, labels, themes, frames, fonts
 ├── client/                       Vite + React app: editor UI, rendering engine, tools, document model
 │   └── public/samples/           The example maps (.wondermap.json) and their pictures
 ├── server/                       Node.js + Express API (file storage) and static hosting of the build
@@ -244,8 +277,8 @@ Chrome, or `E2E_CHANNEL=chromium` after `npx playwright install chromium`. Detai
 
 ## Good to know
 
-* **Storage.** Maps are JSON files in `server/data/maps/` (ignored by git). Back that folder up, or
-  use **Download project file** in the editor's **⋯** menu.
+* **Storage.** Maps are JSON files in `server/data/maps/` (ignored by git; `/data/maps/` in the Docker
+  image). Back that folder up, or use **Download project file** in the editor's **⋯** menu.
 * **No login.** The server is built for one person on a trusted machine. If you ever expose it to a
   network, put it behind a reverse proxy that adds authentication.
 * **Export runs in your browser.** Large maps at ×3 or ×4 can take a while and need memory; the

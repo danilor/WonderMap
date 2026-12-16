@@ -1,8 +1,8 @@
 import { parseColor } from '@wondermap/illustrations/kit';
 import type { MapTheme } from '@wondermap/illustrations';
 import { CELL } from '../../model/types';
-import type { MapSettings } from '../../model/types';
-import type { TerrainFields } from './fields';
+import type { MapSettings, Rect } from '../../model/types';
+import type { FieldWindow } from './fields';
 import { noise2, seedOffset } from './noise';
 import type { TileData } from './tiles';
 
@@ -17,13 +17,30 @@ type RGB = readonly [number, number, number];
 
 /** Edge of a chunk in map pixels. */
 export const CHUNK = 256;
+/** Cells along the edge of a chunk. */
+export const CHUNK_CELLS = CHUNK / CELL;
+/**
+ * Cells of fields the painter reads beyond the edge of its chunk: one for the bilinear sample of the outermost pixels and,
+ * towards the top-left, one more for the shadow, which is looked up a cell back. One further cell is kept as a reserve.
+ */
+const FIELD_MARGIN = 3;
 /** How far (in cells) the land shadow is shifted towards the bottom-right. */
 const SHADOW_SHIFT = 1;
 /** Lower bound of the field gradient (value units per map px), keeps the distance estimate finite. */
 const GRADIENT_FLOOR = 2.5;
 
+/** The cells (inside the map, max exclusive) whose fields a chunk needs; compute the fields for exactly these. */
+export function fieldRect(cx: number, cy: number, cols: number, rows: number): Rect {
+  return {
+    x0: Math.max(0, cx * CHUNK_CELLS - FIELD_MARGIN),
+    y0: Math.max(0, cy * CHUNK_CELLS - FIELD_MARGIN),
+    x1: Math.min(cols, (cx + 1) * CHUNK_CELLS + FIELD_MARGIN),
+    y1: Math.min(rows, (cy + 1) * CHUNK_CELLS + FIELD_MARGIN),
+  };
+}
+
 export interface ChunkTerrain {
-  /** Blurred indicator of this terrain, 0..255. */
+  /** Blurred indicator of this terrain, 0..255, laid out like the fields of the job. */
   weights: Uint8Array;
   tile: TileData;
   /** Gets a sandy rim at the coast. */
@@ -80,6 +97,8 @@ export interface PaintJob {
   img: ImageData;
   /** Next row to paint. */
   row: number;
+  /** The blurred fields around the chunk; the index tables below point into their arrays. */
+  fields: FieldWindow;
   terrains: ChunkTerrain[];
   sand: TileData | null;
   colI0: Int32Array;
@@ -116,7 +135,12 @@ export function releaseImage(img: ImageData): void {
   imagePool.set(img.width, img);
 }
 
-function axisTables(origin: number, n: number, scale: number, limit: number) {
+/**
+ * For every bitmap pixel along one axis: the two cells to interpolate between (`i0`, `i1`), the cells shifted for the
+ * shadow (`s0`, `s1`) and the fraction between them. Cells are clamped to the map, then counted from the window of the
+ * fields (`windowOrigin`), so a table looks the same wherever the window starts.
+ */
+function axisTables(origin: number, n: number, scale: number, limit: number, windowOrigin: number) {
   const i0 = new Int32Array(n);
   const i1 = new Int32Array(n);
   const s0 = new Int32Array(n);
@@ -126,20 +150,21 @@ function axisTables(origin: number, n: number, scale: number, limit: number) {
     const pos = (origin + (k + 0.5) / scale) / CELL - 0.5;
     const fl = Math.floor(pos);
     f[k] = pos - fl;
-    i0[k] = clamp(fl, 0, limit - 1);
-    i1[k] = clamp(fl + 1, 0, limit - 1);
-    s0[k] = clamp(fl - SHADOW_SHIFT, 0, limit - 1);
-    s1[k] = clamp(fl + 1 - SHADOW_SHIFT, 0, limit - 1);
+    i0[k] = clamp(fl, 0, limit - 1) - windowOrigin;
+    i1[k] = clamp(fl + 1, 0, limit - 1) - windowOrigin;
+    s0[k] = clamp(fl - SHADOW_SHIFT, 0, limit - 1) - windowOrigin;
+    s1[k] = clamp(fl + 1 - SHADOW_SHIFT, 0, limit - 1) - windowOrigin;
   }
   return { i0, i1, s0, s1, f };
 }
 
-export function createJob(fields: TerrainFields, terrains: ChunkTerrain[], sand: TileData | null, cx: number, cy: number, scale: number): PaintJob {
+/** Starts painting chunk (`cx`, `cy`) at `scale` bitmap px per map px from the fields of `fieldRect(cx, cy, ...)` or a larger window. */
+export function createJob(fields: FieldWindow, terrains: ChunkTerrain[], sand: TileData | null, cx: number, cy: number, scale: number): PaintJob {
   const n = Math.round(CHUNK * scale);
   const x0 = cx * CHUNK;
   const y0 = cy * CHUNK;
-  const cols = axisTables(x0, n, scale, fields.cols);
-  const rows = axisTables(y0, n, scale, fields.rows);
+  const cols = axisTables(x0, n, scale, fields.mapCols, fields.x0);
+  const rows = axisTables(y0, n, scale, fields.mapRows, fields.y0);
   return {
     x0,
     y0,
@@ -147,6 +172,7 @@ export function createJob(fields: TerrainFields, terrains: ChunkTerrain[], sand:
     n,
     img: takeImage(n),
     row: 0,
+    fields,
     terrains,
     sand,
     colI0: cols.i0,
@@ -206,12 +232,12 @@ const RIPPLES = [
 
 /**
  * Paints up to `maxRows` more rows of the chunk. Returns `true` when the chunk is complete.
- * Uses the fields as they are right now: restart the job if the terrain changed meanwhile.
+ * Uses the fields of the job as they are: restart the job if the terrain changed meanwhile.
  */
-export function paintRows(job: PaintJob, fields: TerrainFields, st: PaintStyle, maxRows: number): boolean {
-  const { n, scale, x0, y0, terrains, sand } = job;
+export function paintRows(job: PaintJob, st: PaintStyle, maxRows: number): boolean {
+  const { n, scale, x0, y0, terrains, sand, fields } = job;
   const out = job.img.data;
-  const cols = fields.cols;
+  const cols = fields.width;
   const coast = fields.coast;
   const mid = fields.mid;
   const big = fields.big;

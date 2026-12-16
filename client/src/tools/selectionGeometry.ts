@@ -1,3 +1,4 @@
+import { followedPath } from '../engine/labelPaths';
 import { boundsOfItem } from '../engine/picking';
 import { defOf } from '../engine/symbols';
 import type { ItemRef, MapDocument, Point, Rect } from '../model/types';
@@ -21,6 +22,9 @@ export interface SelectionFrame {
 export const ROTATE_OFFSET = 26;
 /** CSS px: how close the pointer has to be to grab a handle. */
 export const HANDLE_RADIUS = 9;
+/** What dragging a handle may make of a symbol (times its drawn size) and of a name (font size in map px). */
+export const SYMBOL_SCALE_RANGE = { min: 0.1, max: 12 } as const;
+export const LABEL_SIZE_RANGE = { min: 6, max: 600 } as const;
 
 /** `px` is map px per CSS px (1 / zoom). It also tells how large a name is drawn, so the box wraps what you see. */
 export function frameOf(doc: MapDocument, ref: ItemRef, px: number): SelectionFrame | null {
@@ -38,6 +42,8 @@ export function frameOf(doc: MapDocument, ref: ItemRef, px: number): SelectionFr
     case 'label': {
       const l = doc.labels.find((item) => item.id === ref.id);
       if (!l) return null;
+      // A name on a river or road takes its direction from the line, so it can be made larger but not turned.
+      if (followedPath(l, doc.paths)) return { ref, bounds, pivot: [(bounds.x0 + bounds.x1) / 2, (bounds.y0 + bounds.y1) / 2], scaleHandle: corner, rotateHandle: null, nodes: null };
       return { ref, bounds, pivot: [l.x, l.y], scaleHandle: corner, rotateHandle: top, nodes: null };
     }
     case 'path': {

@@ -100,7 +100,7 @@ function churchyard(st: Stage): void {
 
 function mausoleum(st: Stage): void {
   pad(st, 29);
-  addMausoleum(st, -4, 3, { a: 13, b: 16 });
+  addMausoleum(st, -4, 2, { a: 12, b: 18 });
   addObelisk(st, -6, 22, { a: 4.4, h: 20 });
   addObelisk(st, 20, 0, { a: 4.4, h: 20 });
   addCypress(st, 8, 22, { h: 38 });

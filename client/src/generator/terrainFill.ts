@@ -1,5 +1,5 @@
 import type { Vec2 } from '@wondermap/illustrations/kit';
-import type { TerrainLayer } from '../../model/types';
+import type { TerrainLayer } from '../model/types';
 
 /** Calls `visit` with the grid index of every terrain cell whose centre is inside the polygon (even-odd rule). */
 export function fillPolygon(layer: TerrainLayer, polygon: readonly Vec2[], visit: (index: number) => void): void {

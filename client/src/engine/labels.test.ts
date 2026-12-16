@@ -1,9 +1,10 @@
 import { getTheme, labelStyleById, labelStyles } from '@wondermap/illustrations';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { MapLabel } from '../model/types';
+import { TEXT_MIDDLE } from '../model/labelPath';
+import type { LabelPathAnchor, MapLabel, MapPath } from '../model/types';
 import { stubTextMeasuring } from '../testing/fakeDom';
 import { labelBoost } from './labelBoost';
-import { drawLabel, labelBounds, labelContains, labelGeometry, styleOfLabel } from './labels';
+import { drawLabel, labelBounds, labelContains, labelGeometry, pathOfLabel, styleOfLabel } from './labels';
 
 beforeAll(stubTextMeasuring);
 afterAll(() => vi.unstubAllGlobals());
@@ -227,6 +228,112 @@ describe('names enlarged while zoomed out', () => {
     const near = recordingContext();
     drawLabel(near, small(), theme, 1);
     expect(near.scale).not.toHaveBeenCalled();
+  });
+});
+
+describe('names on a path', () => {
+  const river = (over: Partial<MapPath> = {}): MapPath => ({ id: 'p', style: 'river', points: [[100, 200], [700, 200]], width: 6, ...over });
+  const onRiver = (anchor: Partial<LabelPathAnchor> = {}, over: Partial<MapLabel> = {}): MapLabel =>
+    label({ x: 50, y: 50, onPath: { pathId: 'p', t: 0.5, offset: 0, ...anchor }, ...over });
+
+  it('lays the letters along the line instead of around the anchor', () => {
+    const path = river();
+    const g = labelGeometry(onRiver(), theme, path);
+    expect(g.onPath).toBe(true);
+    expect(g.curved).toBe(false);
+    expect(g.glyphs).toHaveLength(7);
+    for (const glyph of g.glyphs) {
+      expect(glyph.y).toBeCloseTo(200 + TEXT_MIDDLE * 40, 6);
+      expect(glyph.angle).toBeCloseTo(0, 6);
+    }
+    const middle = g.glyphs.reduce((sum, glyph) => sum + glyph.x, 0) / g.glyphs.length;
+    expect(middle).toBeCloseTo(400, 6);
+    expect(g.glyphs[1]!.x - g.glyphs[0]!.x).toBeCloseTo(20 + labelStyleById.get('region')!.spacing * 40, 6);
+  });
+
+  it('turns the letters along a slanted line', () => {
+    const g = labelGeometry(onRiver(), theme, river({ points: [[100, 100], [700, 500]] }));
+    for (const glyph of g.glyphs) expect(glyph.angle).toBeCloseTo(Math.atan2(400, 600), 6);
+  });
+
+  it('keeps the name readable on a path drawn right to left', () => {
+    const g = labelGeometry(onRiver(), theme, river({ points: [[700, 200], [100, 200]] }));
+    expect(g.glyphs[0]!.x).toBeLessThan(g.glyphs[6]!.x);
+    for (const glyph of g.glyphs) expect(Math.cos(glyph.angle)).toBeCloseTo(1, 6);
+  });
+
+  it('keeps the side offset and the travel', () => {
+    const path = river();
+    const centre = (g: ReturnType<typeof labelGeometry>) => g.glyphs.reduce((sum, glyph) => sum + glyph.x, 0) / g.glyphs.length;
+    expect(labelGeometry(onRiver({ offset: 25 }), theme, path).glyphs[0]!.y).toBeCloseTo(200 + 25 + TEXT_MIDDLE * 40, 6);
+    expect(centre(labelGeometry(onRiver({ t: 0 }), theme, path))).toBeLessThan(centre(labelGeometry(onRiver({ t: 1 }), theme, path)));
+  });
+
+  it('ignores the position, rotation and curve of the label', () => {
+    const path = river();
+    const plain = labelGeometry(onRiver(), theme, path).glyphs.map((g) => [g.x, g.y]);
+    const moved = labelGeometry(onRiver({}, { x: 900, y: 900, rotation: 1, curve: 1 }), theme, path).glyphs.map((g) => [g.x, g.y]);
+    expect(moved).toEqual(plain);
+  });
+
+  it('is a plain name when the path is missing or has no length', () => {
+    expect(labelGeometry(onRiver(), theme).onPath).toBe(false);
+    expect(labelGeometry(onRiver(), theme, river({ points: [[5, 5], [5, 5]] })).onPath).toBe(false);
+    expect(labelGeometry(label(), theme, river()).onPath).toBe(false);
+  });
+
+  it('measures again when the path changes, and only then', () => {
+    const l = onRiver();
+    const path = river();
+    const g = labelGeometry(l, theme, path);
+    expect(labelGeometry(l, theme, path)).toBe(g);
+    expect(labelGeometry(l, theme, river({ points: [[100, 300], [700, 300]] }))).not.toBe(g);
+    expect(labelGeometry(l, theme)).not.toBe(g);
+  });
+
+  it('has bounds around the letters wherever the label itself was left', () => {
+    const l = onRiver();
+    const path = river();
+    const b = labelBounds(l, theme, undefined, path);
+    for (const glyph of labelGeometry(l, theme, path).glyphs) {
+      expect(glyph.x).toBeGreaterThan(b.x0);
+      expect(glyph.x).toBeLessThan(b.x1);
+      expect(glyph.y).toBeGreaterThan(b.y0);
+      expect(glyph.y).toBeLessThan(b.y1);
+    }
+    expect(b.y0).toBeGreaterThan(100);
+    expect(labelBounds(l, theme, 0.3, path)).toEqual(b); // names on a path keep their size when zoomed out
+  });
+
+  it('is hit on its letters and nowhere else', () => {
+    const l = onRiver();
+    const path = river();
+    expect(labelContains(l, theme, 400, 200, 0, undefined, path)).toBe(true);
+    expect(labelContains(l, theme, 400, 200 + 200, 0, undefined, path)).toBe(false);
+    expect(labelContains(l, theme, 50, 50, 0, undefined, path)).toBe(false);
+    expect(labelContains(l, theme, 650, 200, 0, undefined, path)).toBe(false);
+    expect(labelContains(l, theme, 650, 200, 400, undefined, path)).toBe(true);
+  });
+
+  it('draws every letter where the layout put it, without moving the whole drawing', () => {
+    const path = river();
+    const ctx = recordingContext();
+    drawLabel(ctx, onRiver(), theme, 0.3, path);
+    expect(ctx.scale).not.toHaveBeenCalled();
+    const g = labelGeometry(onRiver(), theme, path);
+    const first = ctx.translate.mock.calls[0]!;
+    expect(first[0]).toBeCloseTo(g.glyphs[0]!.x, 6);
+    expect(first[1]).toBeCloseTo(g.glyphs[0]!.y, 6);
+    const passes = g.haloWidth > 0 ? 2 : 1;
+    expect(ctx.translate).toHaveBeenCalledTimes(g.glyphs.length * passes);
+    expect(ctx.fillText).toHaveBeenCalledTimes(g.glyphs.length);
+  });
+
+  it('finds the path of a name', () => {
+    const paths = [river({ id: 'q' }), river()];
+    expect(pathOfLabel(onRiver(), paths)).toBe(paths[1]);
+    expect(pathOfLabel(onRiver({ pathId: 'nope' }), paths)).toBeUndefined();
+    expect(pathOfLabel(label(), paths)).toBeUndefined();
   });
 });
 

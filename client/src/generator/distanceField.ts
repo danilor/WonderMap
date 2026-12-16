@@ -1,4 +1,4 @@
-import type { TerrainLayer } from '../../model/types';
+import type { TerrainLayer } from '../model/types';
 
 /** Cost of a step along the grid and of a diagonal step: the classic 3-4 chamfer approximation of straight-line distance. */
 const AXIS = 3;

@@ -10,7 +10,8 @@ export interface Camera {
   zoom: number;
 }
 
-export const MIN_ZOOM = 0.05;
+/** Low enough to show the widest map (16000 px) in 320 screen pixels. */
+export const MIN_ZOOM = 0.02;
 export const MAX_ZOOM = 8;
 
 export const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));

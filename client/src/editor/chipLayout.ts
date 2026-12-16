@@ -27,6 +27,12 @@ const CLEARANCE = 4;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+/** How near a chip centre may come to a panel before it counts as covered: half a chip plus a little air. */
+const REACH = CHIP_SIZE / 2 + CLEARANCE;
+
+const under = (chip: ChipSpot, panel: Rect): boolean =>
+  chip.x > panel.x0 - REACH && chip.x < panel.x1 + REACH && chip.y > panel.y0 - REACH && chip.y < panel.y1 + REACH;
+
 /** The middle of where `[a0, a1]` and `[b0, b1]` overlap; with no overlap, the point of `[b0, b1]` nearest to the middle of `a`. */
 function midOverlap(a0: number, a1: number, b0: number, b1: number): number {
   const lo = Math.max(a0, b0);
@@ -35,28 +41,28 @@ function midOverlap(a0: number, a1: number, b0: number, b1: number): number {
 }
 
 /**
- * Moves a chip along its own edge until it is clear of `panel`: up or down for the left and right chips, left or right
- * for the top and bottom ones. Of the two free spots it takes the nearer one; with no free spot it stays put.
+ * Moves a chip along its own edge until it is clear of every panel: up or down for the left and right chips, left or
+ * right for the top and bottom ones. Of the free spots it takes the nearest one; with no free spot it stays put.
  */
-function slideClear(chip: ChipSpot, panel: Rect, view: Size): ChipSpot {
-  const reach = CHIP_SIZE / 2 + CLEARANCE;
-  const covered = chip.x > panel.x0 - reach && chip.x < panel.x1 + reach && chip.y > panel.y0 - reach && chip.y < panel.y1 + reach;
-  if (!covered) return chip;
+function slideClear(chip: ChipSpot, panels: readonly Rect[], view: Size): ChipSpot {
+  if (!panels.some((panel) => under(chip, panel))) return chip;
 
   const vertical = chip.side === 'left' || chip.side === 'right';
-  const [now, start, end, limit] = vertical ? [chip.y, panel.y0, panel.y1, view.height] : [chip.x, panel.x0, panel.x1, view.width];
-  const free = [start - reach, end + reach].filter((at) => at >= MARGIN && at <= limit - MARGIN);
+  const [now, limit] = vertical ? [chip.y, view.height] : [chip.x, view.width];
+  const at = (along: number): ChipSpot => (vertical ? { ...chip, y: along } : { ...chip, x: along });
+  const free = panels
+    .flatMap((panel) => (vertical ? [panel.y0 - REACH, panel.y1 + REACH] : [panel.x0 - REACH, panel.x1 + REACH]))
+    .filter((along) => along >= MARGIN && along <= limit - MARGIN && !panels.some((panel) => under(at(along), panel)));
   if (free.length === 0) return chip;
 
-  const nearest = free.reduce((best, at) => (Math.abs(at - now) < Math.abs(best - now) ? at : best));
-  return vertical ? { ...chip, y: nearest } : { ...chip, x: nearest };
+  return at(free.reduce((best, along) => (Math.abs(along - now) < Math.abs(best - now) ? along : best)));
 }
 
 /**
- * Where the "+" chips go: one next to each map edge that is in view, kept inside the view and off any `panel` that
- * floats over the map (the Inspector), so a chip is never hidden under it.
+ * Where the "+" chips go: one next to each map edge that is in view, kept inside the view and off any of the `panels`
+ * that float over the map (the Inspector and the Layers panel), so a chip is never hidden under one.
  */
-export function layoutChips(camera: Camera, view: Size, map: Size, panel: Rect | null): ChipSpot[] {
+export function layoutChips(camera: Camera, view: Size, map: Size, panels: readonly Rect[]): ChipSpot[] {
   const { width: vw, height: vh } = view;
   const seen = viewRect(camera, vw, vh);
   const midX = midOverlap(seen.x0, seen.x1, 0, map.width);
@@ -75,5 +81,5 @@ export function layoutChips(camera: Camera, view: Size, map: Size, panel: Rect |
 
   return chips
     .map((chip) => ({ ...chip, x: clamp(chip.x, MARGIN, vw - MARGIN), y: clamp(chip.y, MARGIN, vh - MARGIN) }))
-    .map((chip) => (panel ? slideClear(chip, panel, view) : chip));
+    .map((chip) => slideClear(chip, panels, view));
 }

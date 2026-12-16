@@ -1,10 +1,22 @@
 import { getTheme } from '@wondermap/illustrations/themes';
+import { withoutPath } from './labelPath';
+import { isDefaultLayer } from './layers';
 import { createTerrainLayer, decodeRle, encodeRle, expandTerrainLayer, compactTerrainIds } from './terrainLayer';
 import {
   CELL,
+  DEFAULT_LAYER,
   DEFAULT_SETTINGS,
+  GRID_KINDS,
+  GRID_SCALE_RANGE,
+  GRID_SIZE_RANGE,
+  LAYER_IDS,
   LIMITS,
+  MAX_GRID_UNIT,
+  MAX_PATH_OFFSET,
   SCHEMA_VERSION,
+  type LabelPathAnchor,
+  type LayerSettings,
+  type LayerState,
   type MapDocument,
   type MapKind,
   type MapLabel,
@@ -163,12 +175,18 @@ export function parseDocument(raw: unknown): MapDocument {
     shallows: bool(s.shallows, DEFAULT_SETTINGS.shallows),
     roughness: clamp(num(s.roughness, DEFAULT_SETTINGS.roughness), 0, 1),
     grid: bool(s.grid, DEFAULT_SETTINGS.grid),
-    gridSize: clamp(num(s.gridSize, DEFAULT_SETTINGS.gridSize), 10, 1000),
+    gridKind: GRID_KINDS.find((k) => k === s.gridKind) ?? DEFAULT_SETTINGS.gridKind,
+    gridSize: clamp(num(s.gridSize, DEFAULT_SETTINGS.gridSize), GRID_SIZE_RANGE.min, GRID_SIZE_RANGE.max),
+    gridScale: clamp(num(s.gridScale, DEFAULT_SETTINGS.gridScale), GRID_SCALE_RANGE.min, GRID_SCALE_RANGE.max),
+    gridUnit: str(s.gridUnit, DEFAULT_SETTINGS.gridUnit).trim().slice(0, MAX_GRID_UNIT) || DEFAULT_SETTINGS.gridUnit,
   };
 
   const now = new Date().toISOString();
   const kind: MapKind = raw.kind === 'town' ? 'town' : 'world';
   const parent = kind === 'town' ? parseParent(raw.parent) : undefined;
+  const paths = (Array.isArray(raw.paths) ? raw.paths : []).filter(isObj).map(parsePath).filter((p): p is MapPath => p !== null);
+  const pathIds = new Set(paths.map((p) => p.id));
+  const layers = parseLayers(raw.layers);
   return {
     schema: SCHEMA_VERSION,
     id: str(raw.id, '') || makeId(),
@@ -181,13 +199,35 @@ export function parseDocument(raw: unknown): MapDocument {
     frameId: str(raw.frameId, theme.frame),
     seed: Math.floor(num(raw.seed, 1)),
     settings,
+    ...(layers ? { layers } : {}),
     terrain: { cell, cols, rows, ids, data, rev: 0 },
-    paths: (Array.isArray(raw.paths) ? raw.paths : []).filter(isObj).map(parsePath).filter((p): p is MapPath => p !== null),
+    paths,
     symbols: (Array.isArray(raw.symbols) ? raw.symbols : []).filter(isObj).map(parseSymbol).filter((v): v is MapSymbol => v !== null),
-    labels: (Array.isArray(raw.labels) ? raw.labels : []).filter(isObj).map(parseLabel).filter((v): v is MapLabel => v !== null),
+    // A name whose path is gone stays where it was last put.
+    labels: (Array.isArray(raw.labels) ? raw.labels : [])
+      .filter(isObj)
+      .map(parseLabel)
+      .filter((v): v is MapLabel => v !== null)
+      .map((l) => (l.onPath && !pathIds.has(l.onPath.pathId) ? withoutPath(l) : l)),
     createdAt: str(raw.createdAt, now),
     updatedAt: str(raw.updatedAt, now),
   };
+}
+
+function parseLayers(v: unknown): LayerSettings | undefined {
+  if (!isObj(v)) return undefined;
+  const out: LayerSettings = {};
+  for (const id of LAYER_IDS) {
+    const l = v[id];
+    if (!isObj(l)) continue;
+    const state: LayerState = {
+      visible: bool(l.visible, DEFAULT_LAYER.visible),
+      locked: bool(l.locked, DEFAULT_LAYER.locked),
+      opacity: clamp(num(l.opacity, DEFAULT_LAYER.opacity), 0, 1),
+    };
+    if (!isDefaultLayer(state)) out[id] = state;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** Same rule as the server's file names: a link or a parent must be usable as a map id. */
@@ -228,6 +268,7 @@ function parsePath(o: Obj): MapPath | null {
 
 function parseLabel(o: Obj): MapLabel | null {
   if (typeof o.text !== 'string') return null;
+  const onPath = parseAnchor(o.onPath);
   return {
     id: str(o.id, '') || makeId(),
     text: o.text.slice(0, 200),
@@ -239,7 +280,13 @@ function parseLabel(o: Obj): MapLabel | null {
     curve: clamp(num(o.curve, 0), -1, 1),
     spacing: clamp(num(o.spacing, 0), -0.2, 4),
     color: typeof o.color === 'string' ? o.color : null,
+    ...(onPath ? { onPath } : {}),
   };
+}
+
+function parseAnchor(v: unknown): LabelPathAnchor | undefined {
+  if (!isObj(v) || typeof v.pathId !== 'string' || !v.pathId) return undefined;
+  return { pathId: v.pathId, t: clamp(num(v.t, 0.5), 0, 1), offset: clamp(num(v.offset, 0), -MAX_PATH_OFFSET, MAX_PATH_OFFSET) };
 }
 
 export function documentToJson(doc: MapDocument): string {

@@ -5,6 +5,8 @@ import type { MapTheme, ResolvedPathStyle } from '@wondermap/illustrations';
 import type { MapPath, Rect } from '../model/types';
 import { cutLine } from './pieces';
 import type { Cut } from './pieces';
+import { makeTrack } from './pathText';
+import type { Track } from './pathText';
 
 /**
  * Turns the control points the user placed into a smooth polyline and draws it with the path style.
@@ -27,9 +29,29 @@ export interface PathPiece extends Cut {
 
 const geometryCache = new WeakMap<MapPath, PathGeometry>();
 const piecesCache = new WeakMap<MapPath, PathPiece[]>();
+const trackCache = new WeakMap<MapPath, Track | null>();
+const indexCache = new WeakMap<readonly MapPath[], ReadonlyMap<string, MapPath>>();
 
-export function styleOf(path: MapPath): ResolvedPathStyle {
+export function styleOf(path: Pick<MapPath, 'style'>): ResolvedPathStyle {
   return pathStyleById.get(path.style) ?? pathStyles[0]!;
+}
+
+/** The drawn curve of the path as a line to walk along, which is what names that follow the path are laid on. `null` when it has no length. */
+export function trackOf(path: MapPath): Track | null {
+  if (trackCache.has(path)) return trackCache.get(path)!;
+  const track = makeTrack(pathGeometry(path).points);
+  trackCache.set(path, track);
+  return track;
+}
+
+/** The paths of a document by id. One index is kept per list, so asking for it while drawing every name costs nothing. */
+export function pathIndex(paths: readonly MapPath[]): ReadonlyMap<string, MapPath> {
+  let index = indexCache.get(paths);
+  if (!index) {
+    index = new Map(paths.map((p) => [p.id, p]));
+    indexCache.set(paths, index);
+  }
+  return index;
 }
 
 export function isUpright(style: ResolvedPathStyle): boolean {

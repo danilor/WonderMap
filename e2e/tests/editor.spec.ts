@@ -115,7 +115,7 @@ test('the "+" button on the right edge stays out from under the Inspector', asyn
 
 test('every tool can be picked with its hotkey', async ({ page, editor }) => {
   await editor.createWorld({ name: unique('Keys') });
-  const hotkeys = [['b', 'terrain'], ['s', 'symbol'], ['p', 'path'], ['t', 'label'], ['e', 'eraser'], ['v', 'select'], ['h', 'pan']] as const;
+  const hotkeys = [['b', 'terrain'], ['s', 'symbol'], ['p', 'path'], ['t', 'label'], ['e', 'eraser'], ['r', 'ruler'], ['v', 'select'], ['h', 'pan']] as const;
   for (const [key, tool] of hotkeys) {
     await page.keyboard.press(key);
     await expect(page.getByTestId(`tool-${tool}`)).toHaveAttribute('aria-pressed', 'true');

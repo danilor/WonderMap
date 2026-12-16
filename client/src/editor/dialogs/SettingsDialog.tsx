@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import Modal from 'react-bootstrap/Modal';
 import { frames, themes } from '@wondermap/illustrations';
+import { Segmented } from '../../components/Segmented';
 import { Slider } from '../../components/Slider';
 import { setLook, updateSettings } from '../../model/ops';
-import type { MapSettings } from '../../model/types';
+import { GRID_SCALE_RANGE, MAX_GRID_UNIT } from '../../model/types';
+import type { GridKind, MapSettings } from '../../model/types';
 import { useEditor } from '../../store/editorStore';
 import { burstEdit, flushBurst } from '../burst';
 
@@ -10,6 +13,12 @@ interface DialogProps {
   show: boolean;
   onHide(): void;
 }
+
+const GRID_SHAPES: readonly { value: GridKind; label: string; title: string }[] = [
+  { value: 'square', label: 'Square', title: 'Square cells' },
+  { value: 'hex-flat', label: 'Hex, flat top', title: 'Hexagons with a flat top' },
+  { value: 'hex-pointy', label: 'Hex, pointed top', title: 'Hexagons with a pointed top' },
+];
 
 /** Look and coastline options of the map. Every change applies at once, so the map behind the dialog shows the result. */
 export function SettingsDialog({ show, onHide }: DialogProps) {
@@ -116,16 +125,29 @@ function SettingsForm({ onHide }: { onHide(): void }) {
             <i className="bi bi-grid-3x3" /> Show grid
           </button>
         </div>
+        <div className="wm-field">
+          <div className="wm-field-label mb-1">Cells</div>
+          <Segmented
+            label="Grid cells"
+            value={settings.gridKind}
+            options={GRID_SHAPES}
+            onChange={(gridKind) => {
+              flushBurst();
+              commit(updateSettings(doc, { gridKind }));
+            }}
+          />
+        </div>
         <Slider
-          label="Grid size"
+          label="Cell size"
           value={settings.gridSize}
           min={20}
           max={500}
           step={10}
           format={(v) => `${v} px`}
-          disabled={!settings.grid}
+          hint="The distance between the centres of two neighbouring cells."
           onChange={(gridSize) => slide({ gridSize })}
         />
+        <GridScale scale={settings.gridScale} unit={settings.gridUnit} onChange={slide} />
       </Modal.Body>
       <Modal.Footer>
         <button
@@ -140,5 +162,64 @@ function SettingsForm({ onHide }: { onHide(): void }) {
         </button>
       </Modal.Footer>
     </>
+  );
+}
+
+/** The distance typed into the scale box, or `null` while it does not mean anything yet. */
+function sensibleAmount(text: string): number | null {
+  const n = Number(text);
+  return text.trim() !== '' && n >= GRID_SCALE_RANGE.min && n <= GRID_SCALE_RANGE.max ? n : null;
+}
+
+/**
+ * "1 cell = [6] [miles]": what the ruler reports. Typing passes through texts that mean nothing yet ("0.", an empty
+ * unit), so only a sensible value is stored. A box shows what is typed while it has focus, and what is stored otherwise.
+ */
+function GridScale({ scale, unit, onChange }: { scale: number; unit: string; onChange(patch: Partial<MapSettings>): void }) {
+  const [typedAmount, setTypedAmount] = useState<string | null>(null);
+  const [typedName, setTypedName] = useState<string | null>(null);
+  const amount = typedAmount ?? String(scale);
+  const name = typedName ?? unit;
+
+  return (
+    <div className="wm-field">
+      <div className="wm-field-label mb-1">Scale</div>
+      <div className="input-group input-group-sm">
+        <span className="input-group-text">1 cell =</span>
+        <input
+          type="number"
+          className={`form-control${sensibleAmount(amount) === null ? ' is-invalid' : ''}`}
+          style={{ maxWidth: '40%' }}
+          aria-label="Distance one cell stands for"
+          min={GRID_SCALE_RANGE.min}
+          max={GRID_SCALE_RANGE.max}
+          step="any"
+          value={amount}
+          data-testid="setting-grid-scale"
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => {
+            setTypedAmount(e.target.value);
+            const n = sensibleAmount(e.target.value);
+            if (n !== null) onChange({ gridScale: n });
+          }}
+          onBlur={() => setTypedAmount(null)}
+        />
+        <input
+          type="text"
+          className={`form-control${name.trim() ? '' : ' is-invalid'}`}
+          aria-label="Unit of distance"
+          placeholder="miles"
+          maxLength={MAX_GRID_UNIT}
+          value={name}
+          data-testid="setting-grid-unit"
+          onChange={(e) => {
+            setTypedName(e.target.value);
+            if (e.target.value.trim()) onChange({ gridUnit: e.target.value.trim() });
+          }}
+          onBlur={() => setTypedName(null)}
+        />
+      </div>
+      <div className="wm-hint">What the Ruler tool tells you, for example 1 cell = 6 miles.</div>
+    </div>
   );
 }

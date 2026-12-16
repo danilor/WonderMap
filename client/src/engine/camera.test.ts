@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LIMITS } from '../model/types';
 import { clampCamera, clampZoom, fitCamera, MAX_ZOOM, MIN_ZOOM, mapToScreen, screenToMap, showsWholeMap, viewRect, zoomAt } from './camera';
 import type { Camera } from './camera';
 
@@ -73,6 +74,16 @@ describe('fitCamera', () => {
     expect(fitCamera(VW, VH, 1e6, 1e6).zoom).toBe(MIN_ZOOM);
     expect(fitCamera(VW, VH, 10, 10).zoom).toBe(MAX_ZOOM);
     expect(fitCamera(20, 20, 800, 600).zoom).toBe(MIN_ZOOM);
+  });
+
+  it('fits the biggest map into a small window', () => {
+    const { width, height } = { width: LIMITS.maxSize, height: LIMITS.maxArea / LIMITS.maxSize };
+    for (const [vw, vh] of [[VW, VH], [900, 600], [640, 400]] as const) {
+      const cam = fitCamera(vw, vh, width, height);
+      expect(cam.zoom).toBeGreaterThan(MIN_ZOOM);
+      expect(showsWholeMap(cam, vw, vh, width, height)).toBe(true);
+    }
+    expect(LIMITS.maxSize * MIN_ZOOM).toBeLessThanOrEqual(320);
   });
 });
 

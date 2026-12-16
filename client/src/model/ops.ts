@@ -1,6 +1,8 @@
 import { makeId } from './document';
+import { detachFromPath, withoutPath } from './labelPath';
+import { patchLayers } from './layers';
 import { cloneTerrainLayer, fillTerrain, withTerrainId } from './terrainLayer';
-import type { ItemKind, ItemRef, MapDocument, MapLabel, MapPath, MapSettings, MapSymbol, Point } from './types';
+import type { ItemKind, ItemRef, LabelPathAnchor, LayerId, LayerState, MapDocument, MapLabel, MapPath, MapSettings, MapSymbol, Point } from './types';
 
 /** Pure edits of map items (symbols, paths, labels). Each returns a new document and leaves the input untouched. */
 
@@ -71,10 +73,16 @@ export function moveItems(doc: MapDocument, ids: readonly string[], dx: number, 
 
 export function removeItems(doc: MapDocument, ids: readonly string[]): MapDocument {
   const set = new Set(ids);
+  const goneLabels = doc.labels.filter((l) => !set.has(l.id));
+  const goneIds = new Set(doc.paths.filter((p) => set.has(p.id)).map((p) => p.id));
+  // A name that followed a deleted river or road stays where its text was.
+  const labels = goneIds.size
+    ? goneLabels.map((l) => (l.onPath && goneIds.has(l.onPath.pathId) ? detachFromPath(l, doc.paths.find((p) => p.id === l.onPath!.pathId)) : l))
+    : goneLabels;
   return touch({
     ...doc,
     symbols: doc.symbols.filter((s) => !set.has(s.id)),
-    labels: doc.labels.filter((l) => !set.has(l.id)),
+    labels,
     paths: doc.paths.filter((p) => !set.has(p.id)),
   });
 }
@@ -95,10 +103,25 @@ export function duplicateItems(doc: MapDocument, ids: readonly string[], offset:
       const { link: _link, ...rest } = s;
       return { ...rest, id: fresh(), x: s.x + offset[0], y: s.y + offset[1] };
     });
-  const labels = doc.labels.filter((l) => set.has(l.id)).map((l) => ({ ...l, id: fresh(), x: l.x + offset[0], y: l.y + offset[1] }));
+  const pathCopies = new Map(doc.paths.filter((p) => set.has(p.id)).map((p) => [p.id, makeId()]));
+  const shifted = offset[0] !== 0 || offset[1] !== 0;
+  const labels = doc.labels
+    .filter((l) => set.has(l.id))
+    .map((l): MapLabel => {
+      const copy = { ...l, id: fresh(), x: l.x + offset[0], y: l.y + offset[1] };
+      if (!l.onPath) return copy;
+      // The copy of a path carries the copy of its name; a name copied on its own sits one line below the original,
+      // unless the copy is made in place to be dragged away.
+      const pathId = pathCopies.get(l.onPath.pathId);
+      return { ...copy, onPath: pathId ? { ...l.onPath, pathId } : { ...l.onPath, offset: l.onPath.offset + (shifted ? l.size : 0) } };
+    });
   const paths = doc.paths
     .filter((p) => set.has(p.id))
-    .map((p) => ({ ...p, id: fresh(), points: p.points.map(([x, y]): Point => [x + offset[0], y + offset[1]]) }));
+    .map((p) => {
+      const id = pathCopies.get(p.id)!;
+      created.push(id);
+      return { ...p, id, points: p.points.map(([x, y]): Point => [x + offset[0], y + offset[1]]) };
+    });
   if (!created.length) return { doc, ids: [] };
   return {
     doc: touch({ ...doc, symbols: [...doc.symbols, ...symbols], labels: [...doc.labels, ...labels], paths: [...doc.paths, ...paths] }),
@@ -151,6 +174,44 @@ export function renameDocument(doc: MapDocument, name: string): MapDocument {
 
 export function updateSettings(doc: MapDocument, patch: Partial<MapSettings>): MapDocument {
   return touch({ ...doc, settings: { ...doc.settings, ...patch } });
+}
+
+/** Hides, locks, unlocks or fades one layer. */
+export function setLayer(doc: MapDocument, id: LayerId, patch: Partial<LayerState>): MapDocument {
+  const layers = patchLayers(doc.layers, id, patch);
+  if (layers === doc.layers) return doc;
+  const { layers: _before, ...rest } = doc;
+  return touch(layers ? { ...rest, layers } : rest);
+}
+
+/** Shows, unlocks and brings back to full opacity every layer at once. */
+export function resetLayers(doc: MapDocument): MapDocument {
+  if (!doc.layers) return doc;
+  const { layers: _before, ...rest } = doc;
+  return touch(rest);
+}
+
+/**
+ * Makes a name follow a path (`anchor`) or lets it go (`null`). `place` is where the text stands on the map at that moment
+ * (computed by the engine from the drawn curve): it becomes the label's position, and a detached name takes its rotation
+ * and stands straight, as the text ran along the line.
+ */
+export function setLabelPath(
+  doc: MapDocument,
+  labelId: string,
+  anchor: LabelPathAnchor | null,
+  place?: { x: number; y: number; rotation?: number },
+): MapDocument {
+  if (!doc.labels.some((l) => l.id === labelId)) return doc;
+  if (anchor && !doc.paths.some((p) => p.id === anchor.pathId)) return doc;
+  return touch({
+    ...doc,
+    labels: doc.labels.map((l) => {
+      if (l.id !== labelId) return l;
+      const moved = place ? { ...l, x: place.x, y: place.y, ...(!anchor && place.rotation !== undefined ? { rotation: place.rotation, curve: 0 } : {}) } : l;
+      return anchor ? { ...moved, onPath: anchor } : withoutPath(moved);
+    }),
+  });
 }
 
 /** Switches the paper style and/or the border of the map. */

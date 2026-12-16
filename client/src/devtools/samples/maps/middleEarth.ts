@@ -1,7 +1,7 @@
-import { MapBuilder } from '../MapBuilder';
-import type { BuildResult } from '../MapBuilder';
-import { circle, ellipse } from '../geometry';
-import type { Polygon } from '../geometry';
+import { MapBuilder } from '../../../generator/MapBuilder';
+import type { BuildResult } from '../../../generator/MapBuilder';
+import { circle, ellipse } from '../../../generator/geometry';
+import type { Polygon } from '../../../generator/geometry';
 
 /**
  * Middle-earth as it is printed in The Lord of the Rings, drawn from memory of the books' maps: Eriador from the Blue Mountains to the

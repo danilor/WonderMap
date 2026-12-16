@@ -1,7 +1,7 @@
 import { symbolById } from '@wondermap/illustrations';
 import { describe, expect, it } from 'vitest';
-import { documentFromJson, documentToJson } from '../../model/document';
-import { landRatio, terrainAt } from '../../model/terrainLayer';
+import { documentFromJson, documentToJson } from '../model/document';
+import { landRatio, terrainAt } from '../model/terrainLayer';
 import { distanceField } from './distanceField';
 import { circle, rectangle } from './geometry';
 import { MapBuilder } from './MapBuilder';

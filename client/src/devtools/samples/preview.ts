@@ -3,7 +3,7 @@ import { renderMapToCanvas } from '../../engine/exportMap';
 import { labelBounds } from '../../engine/labels';
 import { documentFromJson } from '../../model/document';
 import type { MapDocument } from '../../model/types';
-import { estimateLabel } from './labelExtent';
+import { estimateLabel } from '../../generator/labelExtent';
 
 /** Browser-only helpers of the sample tool (tools/samples.mjs): pictures of a map and a check that its names do not collide. */
 

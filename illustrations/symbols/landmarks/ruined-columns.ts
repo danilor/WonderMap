@@ -148,11 +148,24 @@ function portal(st: Stage): void {
   addTufts(st, 0, 0, 8, 28, TUFT, 3.4);
 }
 
-const FALLEN: readonly (readonly [number, number, number])[] = [
-  [-24, 0.12, 3],
-  [-12, -0.1, 4],
-  [0, 0.14, 3],
-  [12, -0.08, 4],
+/** A column that fell forward: where its foot came to rest at the front of the platform, which way it lay down and how it broke. */
+interface Fallen {
+  /** Where the end of the shaft nearest to the platform lies, in grid units; the front edge of the platform is at u = 5. */
+  foot: Vec2;
+  /** Direction of the shaft on the ground, as for `addDrums`. */
+  angle: number;
+  len: number;
+  count: number;
+  drift: number;
+  /** The capital lies this far beyond the near end of the shaft, off its line and turned from it. Without one it was lost. */
+  capital?: { ahead: number; aside: number; turn: number; plate: 'near' | 'far' };
+}
+
+const FALLEN: readonly Fallen[] = [
+  { foot: [3, -24], angle: 0.36, len: 22, count: 4, drift: 1.4, capital: { ahead: 5.4, aside: 0.4, turn: 0.2, plate: 'near' } },
+  { foot: [1.5, -12], angle: 0.08, len: 17, count: 3, drift: 0.8 },
+  { foot: [2.5, 0], angle: -0.22, len: 13, count: 2, drift: 1, capital: { ahead: 7, aside: 1.5, turn: 0.45, plate: 'far' } },
+  { foot: [3.5, 12], angle: -0.55, len: 21, count: 3, drift: 1.3, capital: { ahead: 5.6, aside: -0.6, turn: 0.15, plate: 'near' } },
 ];
 const TOPPLED_SLIDE = -6;
 
@@ -173,10 +186,12 @@ function toppled(base: Stage): void {
   column(onHigh, 14, -12, { h: 7, broken: 1 });
   column(onHigh, 14, 0, { h: 10, broken: 1 });
   column(onLow, 14, 24, { h: 26, broken: 0.35 });
-  for (const [v, angle, count] of FALLEN) {
-    const len = 16 + count * 1.5;
-    const { near } = addDrums(st, 3 - len, v, { angle, len, count, moss: 1 });
-    addFallenCapital(st, near[0] - 6, near[1], { angle, plate: 'near' });
+  for (const f of FALLEN) {
+    const { near } = addDrums(st, f.foot[0] - f.len * Math.cos(f.angle), f.foot[1] - f.len * Math.sin(f.angle), { angle: f.angle, len: f.len, count: f.count, drift: f.drift, moss: 1 });
+    if (!f.capital) continue;
+    const { ahead, aside, turn, plate } = f.capital;
+    const angle = f.angle + turn;
+    addFallenCapital(st, near[0] - Math.cos(angle) * ahead - Math.sin(angle) * aside, near[1] - Math.sin(angle) * ahead + Math.cos(angle) * aside, { angle, plate });
   }
   addRubble(st, 1, 20, 4, 4, STEP_STONE);
   addRocks(st, -4, 34, 2, 3);

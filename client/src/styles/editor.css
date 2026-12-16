@@ -428,13 +428,12 @@
   letter-spacing: 0.08em;
 }
 
-/* ---- Inspector ----------------------------------------------------------------------- */
+/* ---- Inspector and Layers panel (cards floating over the map) ------------------------ */
 
-.inspector {
+.inspector,
+.layers-panel {
   position: absolute;
   top: 12px;
-  right: 12px;
-  width: 270px;
   max-height: calc(100% - 56px);
   display: flex;
   flex-direction: column;
@@ -444,6 +443,16 @@
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
   z-index: 7;
   overflow: hidden;
+}
+
+.inspector {
+  right: 12px;
+  width: 270px;
+}
+
+.layers-panel {
+  left: 12px;
+  width: 290px;
 }
 
 .inspector-head {
@@ -476,6 +485,121 @@
   gap: 0.35rem;
   padding: 0.55rem 0.75rem 0.7rem;
   border-top: 1px solid var(--wm-border-soft);
+}
+
+/* ---- Layers panel -------------------------------------------------------------------- */
+
+.layer-list {
+  margin: 0;
+  padding: 0.25rem 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.layer-row {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.3rem 0.6rem 0.3rem 0.4rem;
+}
+
+.layer-row + .layer-row {
+  border-top: 1px solid var(--wm-border-soft);
+}
+
+.layer-toggle {
+  flex: none;
+  min-width: 30px;
+  height: 30px;
+  padding: 0;
+  font-size: 0.95rem;
+}
+
+.layer-row.is-hidden .layer-toggle:first-child {
+  color: #e08a6e;
+}
+
+.layer-row.is-locked .layer-toggle:nth-child(2) {
+  color: var(--wm-gold-2);
+}
+
+.layer-main {
+  flex: 1;
+  min-width: 0;
+  margin-left: 0.3rem;
+}
+
+.layer-name {
+  font-size: 0.82rem;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer-row.is-hidden .layer-main {
+  opacity: 0.5;
+}
+
+.layer-fade {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.layer-fade .wm-range {
+  flex: 1;
+  min-width: 0;
+}
+
+.layer-percent {
+  min-width: 2.5rem;
+  text-align: right;
+}
+
+.layer-notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0.6rem 0.9rem 0;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--wm-ember);
+  border-radius: 8px;
+  background: #4a1f17;
+  color: #ffd9cc;
+  font-size: 0.78rem;
+  line-height: 1.3;
+}
+
+.layer-notice > i {
+  flex: none;
+}
+
+.layer-notice .btn {
+  flex: none;
+}
+
+.icon-btn.is-on {
+  background: rgba(240, 195, 106, 0.18);
+  border-color: var(--wm-gold);
+  color: var(--wm-gold-2);
+}
+
+.icon-btn.has-layers {
+  position: relative;
+}
+
+.icon-btn.has-layers::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--wm-gold);
+  box-shadow: 0 0 0 1.5px #1a1510;
 }
 
 /* ---- Status bar ---------------------------------------------------------------------- */
@@ -850,6 +974,27 @@
   font-size: 0.7rem;
 }
 
+.ruler-total {
+  font-family: var(--wm-font-display);
+  font-size: 1.5rem;
+  line-height: 1.2;
+  color: var(--wm-gold-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.ruler-legs {
+  margin: 0.4rem 0 0;
+  padding-left: 1.3rem;
+  font-size: 0.78rem;
+  color: var(--wm-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ruler-legs .more {
+  list-style: none;
+  margin-left: -1.3rem;
+}
+
 .selected-card {
   display: flex;
   align-items: center;
@@ -1072,6 +1217,10 @@
 
   .inspector {
     width: 236px;
+  }
+
+  .layers-panel {
+    width: 250px;
   }
 
   .map-name {

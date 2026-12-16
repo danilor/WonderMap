@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { fontList, labelStyleById } from '@wondermap/illustrations';
 import { mapToScreen } from '../engine/camera';
+import { followPath } from '../engine/labelPaths';
 import { addLabel, removeItems, updateLabels } from '../model/ops';
 import { useEditor } from '../store/editorStore';
 
@@ -45,7 +46,7 @@ function LabelInput() {
         if (value) s.commit(updateLabels(s.doc, [edit.id], { text: value }));
         else s.commit(removeItems(s.doc, [edit.id]), []);
       } else if (value && style) {
-        const { doc } = addLabel(s.doc, {
+        const added = addLabel(s.doc, {
           text: value,
           x: edit.x,
           y: edit.y,
@@ -56,7 +57,8 @@ function LabelInput() {
           spacing: 0,
           color: null,
         });
-        s.commit(doc);
+        // One step: undoing takes the name away whole, not just its place on the line.
+        s.commit(edit.pathId ? followPath(added.doc, added.id, edit.pathId, edit.x, edit.y) : added.doc);
       }
     }
     s.setLabelEdit(null);

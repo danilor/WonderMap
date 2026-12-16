@@ -1,55 +1,214 @@
 import { describe, expect, it } from 'vitest';
 import { createTerrainLayer, fillTerrain, paintStroke, withTerrainId } from '../../model/terrainLayer';
-import type { TerrainLayer } from '../../model/types';
-import { BLUR, diffRect, FIELD_REACH, TerrainFields } from './fields';
+import type { Rect, TerrainLayer } from '../../model/types';
+import { BLUR, computeFields, FIELD_REACH, terrainValuesIn } from './fields';
+import type { BlurSpec, CellGrid, FieldWindow } from './fields';
 
-/** Paints a round blob of `id` into `layer` (which may get a new id list) and returns the layer plus the changed cells. */
-function paint(layer: TerrainLayer, id: string, x: number, y: number, radius: number, mode: 'paint' | 'erase' = 'paint') {
-  const t = withTerrainId(layer, id);
-  const rect = paintStroke(t.layer, { points: [[x, y]], radius, value: t.value, mode, roughness: 0 });
-  return { layer: t.layer, rect };
+function lcg(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 0x1_0000_0000;
+  };
 }
 
-/** 480 × 360 px (120 × 90 cells): a grass island and a sand island with a gap of sea between them. */
-function twoIslands(): TerrainLayer {
-  let layer = createTerrainLayer(480, 360);
-  layer = paint(layer, 'grass', 150, 160, 90).layer;
-  layer = paint(layer, 'sand', 360, 200, 60).layer;
-  return layer;
+/** Round blobs of up to `terrains` terrain values (some of them sea) on a map with a few stray cells. */
+function randomMap(seed: number, cols: number, rows: number, terrains: number): CellGrid {
+  const rand = lcg(seed);
+  const data = new Uint8Array(cols * rows);
+  for (let blob = 0, n = 6 + Math.floor(rand() * 8); blob < n; blob++) {
+    const [cx, cy, radius] = [rand() * cols, rand() * rows, 3 + rand() * 22];
+    const value = rand() < 0.2 ? 0 : 1 + Math.floor(rand() * terrains);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) if ((x - cx) ** 2 + (y - cy) ** 2 < radius ** 2) data[y * cols + x] = value;
+    }
+  }
+  for (let i = 0, n = Math.floor(cols * rows * 0.02); i < n; i++) data[Math.floor(rand() * data.length)] = Math.floor(rand() * (terrains + 1));
+  return { cols, rows, data };
 }
 
-const build = (layer: TerrainLayer) => {
-  const fields = new TerrainFields();
-  fields.rebuild(layer);
-  return fields;
-};
+const clamp = (v: number, n: number) => Math.min(n - 1, Math.max(0, v));
+const land = (v: number) => v !== 0;
 
-describe('rebuild', () => {
-  it('finds no coast and no terrain in an empty sea', () => {
-    const f = build(createTerrainLayer(480, 360));
-    expect([f.cols, f.rows]).toEqual([120, 90]);
-    for (const field of [f.coast, f.mid, f.big]) expect(field.every((v) => v === 0)).toBe(true);
-    expect(f.values()).toEqual([]);
+const kernels = new Map<BlurSpec, number[]>();
+
+/** What `passes` box blurs of the same width add up to along one axis: a triangle for two passes. */
+function kernelOf(spec: BlurSpec): number[] {
+  let kernel = kernels.get(spec);
+  if (!kernel) {
+    kernel = [1];
+    for (let p = 0; p < spec.passes; p++) {
+      const next = new Array<number>(kernel.length + 2 * spec.radius).fill(0);
+      kernel.forEach((k, i) => {
+        for (let d = 0; d <= 2 * spec.radius; d++) next[i + d]! += k;
+      });
+      kernel = next;
+    }
+    kernels.set(spec, kernel);
+  }
+  return kernel;
+}
+
+/**
+ * The blur written down as what it is: the sum of the mask over a square around the cell, weighted by the kernel of the
+ * blur, with the cells past the map edge repeating the edge cells, and rounded half up. It shares nothing with the running
+ * sums and windows of the implementation.
+ */
+function referenceField(grid: CellGrid, mask: (v: number) => boolean, spec: BlurSpec, x: number, y: number): number {
+  const kernel = kernelOf(spec);
+  const reach = (kernel.length - 1) / 2;
+  let sum = 0;
+  for (let dy = -reach; dy <= reach; dy++) {
+    for (let dx = -reach; dx <= reach; dx++) {
+      if (mask(grid.data[clamp(y + dy, grid.rows) * grid.cols + clamp(x + dx, grid.cols)]!)) sum += kernel[dy + reach]! * kernel[dx + reach]!;
+    }
+  }
+  const total = (2 * spec.radius + 1) ** (2 * spec.passes);
+  return Math.floor((2 * 255 * sum + total) / (2 * total));
+}
+
+/** Coast, mid, big and the weight of every terrain of `values` at a cell of the map, as the window has them. */
+function cellOf(f: FieldWindow, values: readonly number[], x: number, y: number): number[] {
+  const i = (y - f.y0) * f.width + (x - f.x0);
+  return [f.coast[i]!, f.mid[i]!, f.big[i]!, ...values.map((v) => f.weights.get(v)![i]!)];
+}
+
+/** The same numbers according to the brute force blur of the whole map. */
+function referenceCell(grid: CellGrid, values: readonly number[], x: number, y: number): number[] {
+  return [
+    referenceField(grid, land, BLUR.coast, x, y),
+    referenceField(grid, land, BLUR.mid, x, y),
+    referenceField(grid, land, BLUR.big, x, y),
+    ...values.map((v) => referenceField(grid, (c) => c === v, BLUR.weight, x, y)),
+  ];
+}
+
+/** The first cells of `rect` where two sources disagree, as text (empty when they agree everywhere). */
+function disagreements(rect: Rect, got: (x: number, y: number) => number[], want: (x: number, y: number) => number[]): string[] {
+  const found: string[] = [];
+  for (let y = rect.y0; y < rect.y1; y++) {
+    for (let x = rect.x0; x < rect.x1; x++) {
+      const [g, w] = [got(x, y), want(x, y)];
+      if (g.some((v, i) => v !== w[i])) found.push(`${x},${y}: got ${g.join(' ')}, want ${w.join(' ')}`);
+      if (found.length >= 5) return found;
+    }
+  }
+  return found;
+}
+
+function expectMatchesReference(grid: CellGrid, rect: Rect, values: readonly number[]) {
+  const f = computeFields(grid, rect, values);
+  expect([f.x0, f.y0, f.width, f.height]).toEqual([rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0]);
+  expect(disagreements(rect, (x, y) => cellOf(f, values, x, y), (x, y) => referenceCell(grid, values, x, y)), JSON.stringify(rect)).toEqual([]);
+}
+
+/** The whole map as one window. */
+const whole = (grid: CellGrid, values: readonly number[] = []) => computeFields(grid, { x0: 0, y0: 0, x1: grid.cols, y1: grid.rows }, values);
+
+describe('computeFields', () => {
+  it('equals the brute force blur of the whole map, for the whole map as one window', () => {
+    for (const seed of [1, 2, 3]) {
+      const grid = randomMap(seed, 60, 45, 3 + (seed % 3));
+      const rect = { x0: 0, y0: 0, x1: grid.cols, y1: grid.rows };
+      expectMatchesReference(grid, rect, terrainValuesIn(grid, rect));
+    }
+  });
+
+  it('equals the brute force blur in windows at the corners, the edges and the middle of the map', () => {
+    const grid = randomMap(11, 97, 71, 5);
+    const values = [1, 2, 3, 4, 5];
+    const [w, h] = [11, 9];
+    for (const y of [0, 31, grid.rows - h]) {
+      for (const x of [0, 43, grid.cols - w]) expectMatchesReference(grid, { x0: x, y0: y, x1: x + w, y1: y + h }, values);
+    }
+    // A single cell in two corners, a row along the top edge and a column along the left edge.
+    expectMatchesReference(grid, { x0: 0, y0: 0, x1: 1, y1: 1 }, values);
+    expectMatchesReference(grid, { x0: grid.cols - 1, y0: grid.rows - 1, x1: grid.cols, y1: grid.rows }, values);
+    expectMatchesReference(grid, { x0: 20, y0: 0, x1: 60, y1: 1 }, values);
+    expectMatchesReference(grid, { x0: 0, y0: 5, x1: 1, y1: 40 }, values);
+  });
+
+  it('equals the brute force blur on maps narrower than the reach', () => {
+    for (const [cols, rows] of [[1, 1], [3, 20], [20, 2], [9, 9]] as const) {
+      expectMatchesReference(randomMap(cols * 100 + rows, cols, rows, 3), { x0: 0, y0: 0, x1: cols, y1: rows }, [1, 2, 3]);
+    }
+  });
+
+  it('gives a cell the same value from every window that contains it', () => {
+    const grid = randomMap(5, 120, 90, 4);
+    const values = [1, 2, 3, 4];
+    const rand = lcg(99);
+    const small: Rect = { x0: 50, y0: 40, x1: 64, y1: 52 };
+    const base = computeFields(grid, small, values);
+    for (let round = 0; round < 40; round++) {
+      const rect: Rect = {
+        x0: Math.max(0, small.x0 - Math.floor(rand() * 40)),
+        y0: Math.max(0, small.y0 - Math.floor(rand() * 40)),
+        x1: Math.min(grid.cols, small.x1 + Math.floor(rand() * 40)),
+        y1: Math.min(grid.rows, small.y1 + Math.floor(rand() * 40)),
+      };
+      const other = computeFields(grid, rect, values);
+      expect(disagreements(small, (x, y) => cellOf(other, values, x, y), (x, y) => cellOf(base, values, x, y)), JSON.stringify(rect)).toEqual([]);
+    }
+  });
+
+  it('tiles the map without seams: windows side by side agree with the whole map', () => {
+    const grid = randomMap(8, 150, 100, 3);
+    const values = [1, 2, 3];
+    const all = whole(grid, values);
+    const step = 37;
+    for (let y0 = 0; y0 < grid.rows; y0 += step) {
+      for (let x0 = 0; x0 < grid.cols; x0 += step) {
+        const rect: Rect = { x0, y0, x1: Math.min(grid.cols, x0 + step), y1: Math.min(grid.rows, y0 + step) };
+        const part = computeFields(grid, rect, values);
+        expect(disagreements(rect, (x, y) => cellOf(part, values, x, y), (x, y) => cellOf(all, values, x, y)), JSON.stringify(rect)).toEqual([]);
+      }
+    }
+  });
+
+  it('is not disturbed by an earlier, larger window', () => {
+    const grid = randomMap(21, 100, 80, 3);
+    const rect: Rect = { x0: 10, y0: 10, x1: 20, y1: 20 };
+    const before = computeFields(grid, rect, [1, 2, 3]);
+    computeFields(grid, { x0: 0, y0: 0, x1: 100, y1: 80 }, [1, 2, 3]);
+    expect(computeFields(grid, rect, [1, 2, 3])).toEqual(before);
+  });
+
+  it('finds no coast and no weight in an empty sea', () => {
+    const f = whole(createTerrainLayer(480, 360), [1]);
+    expect([f.width, f.height]).toEqual([120, 90]);
+    for (const field of [f.coast, f.mid, f.big, f.weights.get(1)!]) expect(field.every((v) => v === 0)).toBe(true);
   });
 
   it('does not invent a coast where land runs off the map edge', () => {
-    let layer = createTerrainLayer(480, 360);
-    const t = withTerrainId(layer, 'grass');
-    layer = t.layer;
-    fillTerrain(layer, t.value);
-    const f = build(layer);
-    for (const field of [f.coast, f.mid, f.big, f.weights.get(1)!]) expect(field.every((v) => v === 255)).toBe(true);
+    const t = withTerrainId(createTerrainLayer(480, 360), 'grass');
+    fillTerrain(t.layer, t.value);
+    const f = whole(t.layer, [t.value]);
+    for (const field of [f.coast, f.mid, f.big, f.weights.get(t.value)!]) expect(field.every((v) => v === 255)).toBe(true);
+  });
+
+  it('knows the blur of open sea and of the inside of a continent without computing it', () => {
+    const grid = { cols: 200, rows: 160, data: new Uint8Array(200 * 160).fill(2) };
+    const rect = { x0: 80, y0: 60, x1: 144, y1: 124 };
+    const inside = computeFields(grid, rect, [2, 3]);
+    for (const field of [inside.coast, inside.mid, inside.big, inside.weights.get(2)!]) expect(field.every((v) => v === 255)).toBe(true);
+    expect(inside.weights.get(3)!.every((v) => v === 0)).toBe(true);
+    grid.data.fill(0);
+    const sea = computeFields(grid, rect, [1]);
+    for (const field of [sea.coast, sea.mid, sea.big, sea.weights.get(1)!]) expect(field.every((v) => v === 0)).toBe(true);
   });
 
   it('fades smoothly from the land into the sea', () => {
-    const f = build(paint(createTerrainLayer(960, 720), 'grass', 480, 360, 100).layer); // 240 × 180 cells
-    const row = 90 * f.cols; // through the middle of the island
+    const t = withTerrainId(createTerrainLayer(960, 720), 'grass');
+    paintStroke(t.layer, { points: [[480, 360]], radius: 100, value: t.value, mode: 'paint', roughness: 0 });
+    const f = whole(t.layer); // 240 × 180 cells
+    const row = 90 * f.width; // through the middle of the island
     const centre = 120;
     const shore = 145; // first sea cell east of the island
     for (const field of [f.coast, f.mid, f.big]) {
       expect(field[row + centre]).toBe(255);
-      expect(field[row + f.cols - 1]).toBe(0);
-      for (let x = centre; x < f.cols - 1; x++) expect(field[row + x + 1]!).toBeLessThanOrEqual(field[row + x]!);
+      expect(field[row + f.width - 1]).toBe(0);
+      for (let x = centre; x < f.width - 1; x++) expect(field[row + x + 1]!).toBeLessThanOrEqual(field[row + x]!);
     }
     // The wider the blur, the further it reaches out into the sea.
     expect(f.coast[row + 144]!).toBeGreaterThan(0);
@@ -60,72 +219,38 @@ describe('rebuild', () => {
     expect(f.big[row + shore + FIELD_REACH + 2]!).toBe(0);
   });
 
-  it('keeps one blurred weight array per terrain in use', () => {
-    const layer = twoIslands();
-    const f = build(layer);
-    expect(f.values()).toEqual([1, 2]);
-    const at = (x: number, y: number) => Math.floor(y / 4) * f.cols + Math.floor(x / 4);
-    expect(f.weights.get(1)![at(150, 160)]).toBe(255);
-    expect(f.weights.get(2)![at(150, 160)]).toBe(0);
-    expect(f.weights.get(2)![at(360, 200)]).toBe(255);
-    expect(f.weights.get(1)![at(360, 200)]).toBe(0);
+  it('computes the weights of the requested terrains only', () => {
+    const grid = randomMap(4, 60, 40, 3);
+    expect([...whole(grid, [2]).weights.keys()]).toEqual([2]);
+    expect(whole(grid).weights.size).toBe(0);
   });
 
-  it('adapts to a map of another size', () => {
-    const f = build(twoIslands());
-    f.rebuild(createTerrainLayer(800, 600));
-    expect([f.cols, f.rows]).toEqual([200, 150]);
-    expect(f.coast).toHaveLength(200 * 150);
-    expect(f.values()).toEqual([]);
-  });
-});
-
-describe('incremental update', () => {
-  /** Applies `edit` to the layer, updates `inc` with the changed cells and compares it with a full rebuild. */
-  function expectSameAsRebuild(inc: TerrainFields, layer: TerrainLayer, rect: ReturnType<typeof paint>['rect']) {
-    expect(rect).not.toBeNull();
-    inc.update(layer, rect!);
-    const full = build(layer);
-    expect(inc.coast).toEqual(full.coast);
-    expect(inc.mid).toEqual(full.mid);
-    expect(inc.big).toEqual(full.big);
-    for (const [v, weight] of full.weights) expect(inc.weights.get(v)).toEqual(weight);
-    // A terrain that vanished may linger as an all-zero array, but must never have weight.
-    for (const [v, weight] of inc.weights) if (!full.weights.has(v)) expect(weight.every((w) => w === 0)).toBe(true);
-  }
-
-  it('matches a full rebuild after painting, erasing and recolouring', () => {
-    let layer = twoIslands();
-    const inc = build(layer);
-
-    const stroke1 = paint(layer, 'snow', 250, 120, 50); // new terrain overlapping the grass island
-    layer = stroke1.layer;
-    expectSameAsRebuild(inc, layer, stroke1.rect);
-
-    const stroke2 = paint(layer, 'grass', 215, 225, 40, 'erase'); // carve a bay into the island's south-east rim
-    layer = stroke2.layer;
-    expectSameAsRebuild(inc, layer, stroke2.rect);
-
-    const stroke3 = paint(layer, 'sand', 420, 330, 70); // runs off the bottom-right corner
-    layer = stroke3.layer;
-    expectSameAsRebuild(inc, layer, stroke3.rect);
-
-    const stroke4 = paint(layer, 'earth', 10, 10, 60); // runs off the top-left corner
-    layer = stroke4.layer;
-    expectSameAsRebuild(inc, layer, stroke4.rect);
+  it('weighs a terrain by how much of its neighbourhood it fills', () => {
+    const a = withTerrainId(createTerrainLayer(480, 360), 'grass');
+    const b = withTerrainId(a.layer, 'sand');
+    paintStroke(b.layer, { points: [[150, 160]], radius: 90, value: a.value, mode: 'paint', roughness: 0 });
+    paintStroke(b.layer, { points: [[360, 200]], radius: 60, value: b.value, mode: 'paint', roughness: 0 });
+    const f = whole(b.layer, [a.value, b.value]);
+    const cell = (x: number, y: number) => Math.floor(y / 4) * f.width + Math.floor(x / 4);
+    expect(f.weights.get(a.value)![cell(150, 160)]).toBe(255);
+    expect(f.weights.get(b.value)![cell(150, 160)]).toBe(0);
+    expect(f.weights.get(b.value)![cell(360, 200)]).toBe(255);
+    expect(f.weights.get(a.value)![cell(360, 200)]).toBe(0);
   });
 
-  it('only changes cells within FIELD_REACH of the edit', () => {
-    const layer = twoIslands();
-    const before = build(layer);
-    const edit = paint(layer, 'grass', 150, 90, 6); // a small blob in the north of the island's rim
-    const after = build(edit.layer);
-    const rect = edit.rect!;
-    const { cols, rows } = before;
+  it('only changes cells within FIELD_REACH of an edit', () => {
+    const t = withTerrainId(createTerrainLayer(480, 360), 'grass');
+    paintStroke(t.layer, { points: [[150, 160]], radius: 90, value: t.value, mode: 'paint', roughness: 0 });
+    const before = whole(t.layer, [t.value]);
+    const edited: TerrainLayer = { ...t.layer, data: t.layer.data.slice() };
+    const rect = paintStroke(edited, { points: [[150, 66]], radius: 10, value: t.value, mode: 'paint', roughness: 0 })!;
+    const after = whole(edited, [t.value]);
+    let changed = 0;
     for (const name of ['coast', 'mid', 'big'] as const) {
-      for (let y = 0; y < rows; y++) {
-        for (let x = 0; x < cols; x++) {
-          if (before[name][y * cols + x] === after[name][y * cols + x]) continue;
+      for (let y = 0; y < before.height; y++) {
+        for (let x = 0; x < before.width; x++) {
+          if (before[name][y * before.width + x] === after[name][y * after.width + x]) continue;
+          changed++;
           expect(x).toBeGreaterThanOrEqual(rect.x0 - FIELD_REACH);
           expect(x).toBeLessThan(rect.x1 + FIELD_REACH);
           expect(y).toBeGreaterThanOrEqual(rect.y0 - FIELD_REACH);
@@ -133,6 +258,7 @@ describe('incremental update', () => {
         }
       }
     }
+    expect(changed).toBeGreaterThan(0);
   });
 
   it('reaches further than the widest blur', () => {
@@ -140,36 +266,11 @@ describe('incremental update', () => {
   });
 });
 
-describe('diffRect', () => {
-  const cols = 10;
-  const rows = 8;
-  const blank = () => new Uint8Array(cols * rows);
-
-  it('is null when nothing differs', () => {
-    expect(diffRect(blank(), blank(), cols, rows)).toBeNull();
-  });
-
-  it('boxes a single changed cell, max exclusive', () => {
-    const b = blank();
-    b[3 * cols + 4] = 9;
-    expect(diffRect(blank(), b, cols, rows)).toEqual({ x0: 4, y0: 3, x1: 5, y1: 4 });
-  });
-
-  it('boxes all the changed cells, including the corners of the grid', () => {
-    const b = blank();
-    b[0] = 1;
-    b[rows * cols - 1] = 1;
-    expect(diffRect(blank(), b, cols, rows)).toEqual({ x0: 0, y0: 0, x1: cols, y1: rows });
-    const c = blank();
-    c[2 * cols + 7] = 5;
-    c[5 * cols + 3] = 5;
-    expect(diffRect(blank(), c, cols, rows)).toEqual({ x0: 3, y0: 2, x1: 8, y1: 6 });
-  });
-
-  it('works for an edit made by paintStroke', () => {
-    const layer = createTerrainLayer(480, 360);
-    const snapshot = layer.data.slice();
-    const edit = paint(layer, 'grass', 100, 100, 30);
-    expect(diffRect(snapshot, edit.layer.data, layer.cols, layer.rows)).toEqual(edit.rect);
+describe('terrainValuesIn', () => {
+  it('lists the terrain values of a rectangle, lowest first, without the sea', () => {
+    const grid = { cols: 6, rows: 4, data: Uint8Array.from([0, 0, 3, 3, 0, 0, 0, 1, 3, 3, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 2]) };
+    expect(terrainValuesIn(grid, { x0: 0, y0: 0, x1: 6, y1: 4 })).toEqual([1, 2, 3, 7]);
+    expect(terrainValuesIn(grid, { x0: 0, y0: 0, x1: 2, y1: 1 })).toEqual([]);
+    expect(terrainValuesIn(grid, { x0: 1, y0: 1, x1: 4, y1: 2 })).toEqual([1, 3]);
   });
 });

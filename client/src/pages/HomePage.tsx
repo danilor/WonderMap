@@ -8,6 +8,7 @@ import { whenIdle } from '../utils/idle';
 import { navigate } from '../utils/router';
 import { MapCard } from './home/MapCard';
 import { NewWorldDialog } from './home/NewWorldDialog';
+import type { RandomWorldDialog } from './home/RandomWorldDialog';
 import { ExampleMaps } from './home/ExampleMaps';
 
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -19,6 +20,9 @@ export function HomePage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  // The random world maker draws its own pictures of the land, so its code is fetched when it is first wanted.
+  const [RandomWorld, setRandomWorld] = useState<typeof RandomWorldDialog | null>(null);
+  const [randomizing, setRandomizing] = useState(false);
   const [doomed, setDoomed] = useState<MapSummary | null>(null);
   const [confirming, setConfirming] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -53,7 +57,19 @@ export function HomePage() {
   // Opening a map is the likeliest next step from here, so the studio (and the art) is fetched while the browser is idle.
   useEffect(() => {
     whenIdle(() => void import('./EditorPage').catch(() => undefined));
+    whenIdle(() => void import('./home/RandomWorldDialog').catch(() => undefined));
   }, []);
+
+  async function openRandomWorld() {
+    setNotice(null);
+    try {
+      const loaded = await import('./home/RandomWorldDialog');
+      setRandomWorld(() => loaded.RandomWorldDialog);
+      setRandomizing(true);
+    } catch (e) {
+      setNotice(`The random world maker could not be loaded: ${message(e, 'unknown error')}`);
+    }
+  }
 
   async function importText(text: string, label: string) {
     setNotice(null);
@@ -115,6 +131,10 @@ export function HomePage() {
             <button type="button" className="btn btn-primary btn-lg" onClick={() => setCreating(true)} data-testid="new-world">
               <i className="bi bi-plus-lg me-2" />
               New world
+            </button>
+            <button type="button" className="btn btn-outline-light btn-lg" onClick={() => void openRandomWorld()} data-testid="random-world">
+              <i className="bi bi-dice-5 me-2" />
+              Random world
             </button>
             <button type="button" className="btn btn-outline-light btn-lg" onClick={() => fileInput.current?.click()} data-testid="import-project">
               <i className="bi bi-upload me-2" />
@@ -199,6 +219,7 @@ export function HomePage() {
       </main>
 
       <NewWorldDialog show={creating} onHide={() => setCreating(false)} />
+      {RandomWorld && <RandomWorld show={randomizing} onHide={() => setRandomizing(false)} />}
       <ConfirmDialog
         show={confirming}
         title="Delete this map?"

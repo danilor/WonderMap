@@ -1,7 +1,7 @@
-import { MapBuilder } from '../MapBuilder';
-import type { BuildResult } from '../MapBuilder';
-import { circle } from '../geometry';
-import type { Polygon } from '../geometry';
+import { MapBuilder } from '../../../generator/MapBuilder';
+import type { BuildResult } from '../../../generator/MapBuilder';
+import { circle } from '../../../generator/geometry';
+import type { Polygon } from '../../../generator/geometry';
 
 /**
  * The known world of A Song of Ice and Fire / Game of Thrones, drawn from memory of the books' maps: Westeros on the left
