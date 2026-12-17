@@ -1,6 +1,7 @@
 # Only what the image build reads gets into the build context (see the Dockerfile): the manifests, the shared
-# tsconfig and the three workspaces. Everything else (git history, docs, tests for the browser, screenshots, local
-# editor files) stays out, so unrelated edits do not invalidate the build cache.
+# tsconfig and the three workspaces, plus the Legend (STORY.md) and the pictures in it, which the client bundles into
+# its Story page. Everything else (git history, docs, tests for the browser, screenshots, local editor files) stays
+# out, so unrelated edits do not invalidate the build cache.
 *
 !package.json
 !package-lock.json
@@ -8,6 +9,11 @@
 !illustrations
 !client
 !server
+!STORY.md
+!docs/story
+!docs/images/aldoria.jpg
+!docs/images/home.jpg
+!docs/images/editor-detail.jpg
 
 # Inside those folders: dependencies and builds are made in the image, not taken from this machine, and server/data
 # holds the maps saved here, which must never end up in an image.

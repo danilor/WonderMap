@@ -154,6 +154,10 @@ export function HomePage() {
               <i className="bi bi-images me-2" />
               Art gallery
             </a>
+            <a className="btn btn-outline-light btn-lg" href="#/story" data-testid="story-link">
+              <i className="bi bi-book me-2" />
+              The Legend
+            </a>
           </div>
           <input
             ref={fileInput}

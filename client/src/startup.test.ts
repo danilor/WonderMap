@@ -28,10 +28,10 @@ function resolve(from: string, specifier: string): string | undefined {
   return [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`].find((key) => key in sources);
 }
 
-/** Every file that runs at start, each with the file that first imported it. */
-function startupFiles(): Map<string, string | null> {
-  const found = new Map<string, string | null>([[ENTRY, null]]);
-  const queue = [ENTRY];
+/** Every file that runs when `entry` loads, each with the file that first imported it. */
+function filesFrom(entry: string): Map<string, string | null> {
+  const found = new Map<string, string | null>([[entry, null]]);
+  const queue = [entry];
   for (let file = queue.shift(); file; file = queue.shift()) {
     for (const specifier of importsOf(file)) {
       const target = specifier.startsWith('.') ? resolve(file, specifier) : undefined;
@@ -52,15 +52,16 @@ function chain(found: Map<string, string | null>, file: string): string {
 }
 
 describe('what the app loads at start', () => {
-  const found = startupFiles();
+  const found = filesFrom(ENTRY);
 
   it('reaches the library page, so this test can see it', () => {
     expect(found.has('./pages/HomePage.tsx')).toBe(true);
   });
 
-  it('leaves the studio and the art gallery to load on demand', () => {
+  it('leaves the studio, the art gallery and the Legend to load on demand', () => {
     expect(found.has('./pages/EditorPage.tsx')).toBe(false);
     expect(found.has('./pages/GalleryPage.tsx')).toBe(false);
+    expect(found.has('./pages/StoryPage.tsx')).toBe(false);
   });
 
   it('does not import the art', () => {
@@ -80,5 +81,14 @@ describe('what the app loads at start', () => {
     expect(importsOf('./pages/home/RandomWorldDialog.tsx')).toContain('../../generator/preview');
     expect(importsOf('./pages/home/RandomWorldDialog.tsx')).not.toContain('../../generator');
     expect(importsOf('./generator/preview.ts')).not.toContain(ART);
+  });
+});
+
+describe('what the Legend page loads', () => {
+  it('is text and pictures, so it never imports the art', () => {
+    const legend = filesFrom('./pages/StoryPage.tsx');
+    expect(legend.has('./pages/story/storyContent.ts'), 'this test cannot see where the page gets its story').toBe(true);
+    const offenders = [...legend.keys()].filter((file) => importsOf(file).includes(ART)).map((file) => chain(legend, file));
+    expect(offenders, `The Legend opens as a light page: it must not import "${ART}" (TECH.md, 5.6)`).toEqual([]);
   });
 });

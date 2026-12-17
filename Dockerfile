@@ -28,6 +28,10 @@ COPY tsconfig.base.json ./
 COPY illustrations illustrations
 COPY client client
 COPY server server
+# The Story page shows STORY.md and its pictures, which the client bundles (client/src/pages/story/storyContent.ts).
+# .dockerignore lets in only those, so this is not the whole docs folder.
+COPY STORY.md ./
+COPY docs docs
 RUN npm run build
 
 
