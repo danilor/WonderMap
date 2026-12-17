@@ -214,6 +214,7 @@ With the **Ruler** (`R`): click the corners of a route, then double-click or pre
 WonderMap/
 ├── README.md  PLAN.md  TECH.md   Project docs (start here)
 ├── ASSETS.md                     A picture of every asset (generated: npm run assets)
+├── STORY.md                      The lore of the Wonder (a legend, not documentation)
 ├── Dockerfile  .dockerignore     Container image of the production build (see Docker above)
 ├── illustrations/                 ALL generated art: terrain, symbols, brushes, paths, labels, themes, frames, fonts
 ├── client/                       Vite + React app: editor UI, rendering engine, tools, document model
@@ -223,6 +224,7 @@ WonderMap/
 ├── tools/                        Dev helpers (asset catalog and example map generators, screenshot, art bounds check)
 ├── docs/assets/                  The pictures shown in ASSETS.md (generated)
 ├── docs/images/                  Screenshots used by this README
+├── docs/story/                   The pictures shown in STORY.md (drawn by the app's own engine)
 ├── map_examples/                 Reference images for the target look (not used by the app)
 └── prompts/                      The original project brief
 ```
@@ -306,6 +308,7 @@ Chrome, or `E2E_CHANNEL=chromium` after `npx playwright install chromium`. Detai
 | [ASSETS.md](ASSETS.md) | A picture of every terrain, symbol, brush, path, label style, font, theme and frame (generated, kept current by `npm run assets`) |
 | [illustrations/README.md](illustrations/README.md) | How to create and change art |
 | [prompts/initial.md](prompts/initial.md) | The original brief |
+| [STORY.md](STORY.md) | The lore of the Wonder: old worlds, ancient magic, heroes and villains, told through the places and tools of the app |
 
 ## License
 
