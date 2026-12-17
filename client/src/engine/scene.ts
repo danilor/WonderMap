@@ -32,6 +32,8 @@ export interface SceneOptions {
    * exports leave it out and draw every name at its true size.
    */
   zoom?: number;
+  /** Set by the live editor view, which repaints all the time, so that the paper texture comes from the GPU (see `drawPaper`). Exports leave it out. */
+  live?: boolean;
 }
 
 type Paint = (ctx: CanvasRenderingContext2D, o: SceneOptions) => void;
@@ -107,7 +109,7 @@ export function drawLabels(ctx: CanvasRenderingContext2D, doc: MapDocument, them
 
 /** Paper texture, labels, the frame and the optional grid. */
 export function drawFinish(ctx: CanvasRenderingContext2D, doc: MapDocument, theme: MapTheme, o: SceneOptions): void {
-  drawPaper(ctx, theme, doc.width, doc.height);
+  drawPaper(ctx, theme, doc.width, doc.height, o.live);
   drawLabels(ctx, doc, theme, o);
   const frame = getFrame(doc.frameId);
   ctx.save();

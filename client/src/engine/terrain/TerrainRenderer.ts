@@ -46,12 +46,23 @@ interface ActiveJob extends Wanted {
 /** Draws `size` bitmap px per chunk of `canvas`, from its pixel (sx, sy), onto the screen area of chunks (fx, fy) to (lx, ly). */
 type Place = (canvas: HTMLCanvasElement, sx: number, sy: number, size: number, fx: number, fy: number, lx: number, ly: number) => void;
 
+/** Draws `area` (map px from the corner of chunk (cx, cy)) of the picture of that chunk that starts at pixel (sx, sy) of `canvas`, `scale` bitmap px per map px. */
+type PlacePart = (canvas: HTMLCanvasElement, sx: number, sy: number, scale: number, cx: number, cy: number, area: Rect) => void;
+
 /** Pixels kept in pages before the least recently used ones are dropped. */
 const PIXEL_BUDGET = 40_000_000;
 /** Pages per axis the page keys leave room for (the largest map has 63 chunks across). */
 const KEY_STRIDE = 4096;
 /** Extra cells around a change that need repainting (blur reach + the shifted shadow). */
 const DIRTY_MARGIN = FIELD_REACH + 2;
+/**
+ * Index in `LEVELS` of the finest resolution that a chunk can be painted at within the frame of an edit (about 2 ms).
+ * Finer views show a sketch painted at this resolution while the exact picture, which takes 10 to 100 times longer, is made.
+ */
+const SKETCH_LEVEL = LEVELS.indexOf(0.5);
+/** Cells around an edit that a sketch covers: the coast, beaches and terrain transitions, not the far reach of the shallows. */
+const SKETCH_MARGIN = 8;
+const SKETCH_SHRINK = (DIRTY_MARGIN - SKETCH_MARGIN) * CELL;
 const ROWS_PER_BAND = 8;
 /** Rows painted between two looks at the clock while exporting. */
 const EXPORT_BAND_ROWS = 16;
@@ -77,6 +88,22 @@ export class TerrainRenderer {
 
   private epoch = 1;
   private changedAt = new Uint32Array(0);
+  /**
+   * Per chunk: the box (x0, y0, x1, y1 in map px from the chunk's corner, not clipped to the chunk) that the edits made since
+   * `clean` can have changed, with the margin they reach; empty (x1 <= x0) when there are none.
+   * A picture of the chunk that is at least as new as `clean` is right everywhere outside this box.
+   */
+  private dirty = new Int16Array(0);
+  /** Per chunk: the epoch from which on the edits are in `dirty`; pictures older than this are stale in ways `dirty` does not tell. */
+  private clean = new Uint32Array(0);
+  /** The chunks with a non-empty `dirty` box. */
+  private readonly edited = new Set<number>();
+  private lastEditAt = -Infinity;
+  /** The latest edit: its epoch and its middle (map px), where the chunks it touched are painted first. */
+  private editEpoch = 0;
+  private editX = 0;
+  private editY = 0;
+  private viewLevel = 0;
   private nx = 0;
   private ny = 0;
 
@@ -87,6 +114,13 @@ export class TerrainRenderer {
   private active: ActiveJob | null = null;
   private bumped = 0;
   private syncedRev = -1;
+
+  /**
+   * How long (ms) after the latest edit the exact pictures of just edited chunks wait while a sketch stands in for them. Every
+   * further edit would make the exact picture, which takes many frames at a fine zoom, start over, so painting it during a stroke
+   * only costs the time that the sketches need. 0 paints at once.
+   */
+  settleMs = 0;
 
   /** Increases whenever any chunk picture changes; the view redraws when it moves. */
   get revision(): number {
@@ -122,11 +156,68 @@ export class TerrainRenderer {
       this.shadow.set(layer.data.subarray(row + diff.x0, row + diff.x1), row + diff.x0);
     }
     this.epoch++;
-    const c0x = Math.max(0, Math.floor(((diff.x0 - DIRTY_MARGIN) * CELL) / CHUNK));
-    const c0y = Math.max(0, Math.floor(((diff.y0 - DIRTY_MARGIN) * CELL) / CHUNK));
-    const c1x = Math.min(this.nx - 1, Math.floor(((diff.x1 + DIRTY_MARGIN) * CELL) / CHUNK));
-    const c1y = Math.min(this.ny - 1, Math.floor(((diff.y1 + DIRTY_MARGIN) * CELL) / CHUNK));
-    for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) this.changedAt[cy * this.nx + cx] = this.epoch;
+    this.lastEditAt = performance.now();
+    this.editEpoch = this.epoch;
+    this.editX = ((diff.x0 + diff.x1) / 2) * CELL;
+    this.editY = ((diff.y0 + diff.y1) / 2) * CELL;
+    const x0 = (diff.x0 - DIRTY_MARGIN) * CELL;
+    const y0 = (diff.y0 - DIRTY_MARGIN) * CELL;
+    const x1 = (diff.x1 + DIRTY_MARGIN) * CELL;
+    const y1 = (diff.y1 + DIRTY_MARGIN) * CELL;
+    const c0x = Math.max(0, Math.floor(x0 / CHUNK));
+    const c0y = Math.max(0, Math.floor(y0 / CHUNK));
+    const c1x = Math.min(this.nx - 1, Math.floor(x1 / CHUNK));
+    const c1y = Math.min(this.ny - 1, Math.floor(y1 / CHUNK));
+    for (let cy = c0y; cy <= c1y; cy++) {
+      for (let cx = c0x; cx <= c1x; cx++) {
+        const ci = cy * this.nx + cx;
+        this.changedAt[ci] = this.epoch;
+        this.markEdited(ci, x0 - cx * CHUNK, y0 - cy * CHUNK, x1 - cx * CHUNK, y1 - cy * CHUNK);
+      }
+    }
+  }
+
+  /** Adds the box (map px from the corner of chunk `ci`) to what the edits since the last clean picture can have changed. */
+  private markEdited(ci: number, x0: number, y0: number, x1: number, y1: number): void {
+    // A chunk that the box only touches at its border has nothing to show.
+    if (x1 <= 0 || y1 <= 0 || x0 >= CHUNK || y0 >= CHUNK) return;
+    const d = this.dirty;
+    const o = ci * 4;
+    if (d[o + 2]! > d[o]!) {
+      d[o] = Math.min(d[o]!, x0);
+      d[o + 1] = Math.min(d[o + 1]!, y0);
+      d[o + 2] = Math.max(d[o + 2]!, x1);
+      d[o + 3] = Math.max(d[o + 3]!, y1);
+    } else {
+      d[o] = x0;
+      d[o + 1] = y0;
+      d[o + 2] = x1;
+      d[o + 3] = y1;
+    }
+    this.edited.add(ci);
+  }
+
+  /** Where in chunk `ci` (map px from its corner) a sketch is shown: the edited part, or null when nothing of the chunk was edited. */
+  private sketchArea(ci: number): Rect | null {
+    const d = this.dirty;
+    const o = ci * 4;
+    if (d[o + 2]! <= d[o]!) return null;
+    const x0 = Math.max(0, d[o]! + SKETCH_SHRINK);
+    const y0 = Math.max(0, d[o + 1]! + SKETCH_SHRINK);
+    const x1 = Math.min(CHUNK, d[o + 2]! - SKETCH_SHRINK);
+    const y1 = Math.min(CHUNK, d[o + 3]! - SKETCH_SHRINK);
+    return x1 > x0 && y1 > y0 ? { x0, y0, x1, y1 } : null;
+  }
+
+  /**
+   * How far (squared, map px) chunk (cx, cy) is from where it is painted first: the middle of the latest edit for the chunks
+   * that edit touched, so a click shows up under the pointer first, and the middle of the view for all others.
+   */
+  private distance(cx: number, cy: number, changed: number, midX: number, midY: number): number {
+    const edit = changed === this.editEpoch;
+    const dx = cx * CHUNK + CHUNK / 2 - (edit ? this.editX : midX);
+    const dy = cy * CHUNK + CHUNK / 2 - (edit ? this.editY : midY);
+    return dx * dx + dy * dy;
   }
 
   private rebuildAll(layer: TerrainLayer): void {
@@ -137,6 +228,9 @@ export class TerrainRenderer {
     this.ny = Math.ceil((layer.rows * CELL) / CHUNK);
     this.epoch++;
     this.changedAt = new Uint32Array(this.nx * this.ny).fill(this.epoch);
+    this.clean = new Uint32Array(this.nx * this.ny).fill(this.epoch);
+    this.dirty = new Int16Array(this.nx * this.ny * 4);
+    this.edited.clear();
     this.wanted = [];
     this.cursor = 0;
     this.cancelActive();
@@ -157,6 +251,7 @@ export class TerrainRenderer {
     if (!this.layer) return 0;
     this.frame++;
     const li = levelIndex(pixelScale);
+    this.viewLevel = li;
     const span = pageSpan(li);
     const size = CHUNK * LEVELS[li]!;
     const cx0 = Math.max(0, Math.floor(view.x0 / CHUNK));
@@ -165,7 +260,7 @@ export class TerrainRenderer {
     const cy1 = Math.min(this.ny - 1, Math.floor(view.y1 / CHUNK));
     const midX = (view.x0 + view.x1) / 2;
     const midY = (view.y0 + view.y1) / 2;
-    const wanted: Array<Wanted & { d: number }> = [];
+    const wanted: Array<Wanted & { d: number; t: number }> = [];
 
     // Pictures are placed on whole screen pixels and share their borders, so there are no hairline gaps between them
     // and no overlap that would stretch each picture against its neighbours. Only a rotated view needs the overlap.
@@ -185,9 +280,24 @@ export class TerrainRenderer {
         ctx.drawImage(canvas, sx, sy, sw, sh, fx * CHUNK, fy * CHUNK, (lx - fx + 1) * CHUNK + overlap, (ly - fy + 1) * CHUNK + overlap);
       }
     };
+    const placePart: PlacePart = (canvas, sx, sy, scale, cx, cy, area) => {
+      const [ax, ay, aw, ah] = [area.x0, area.y0, area.x1 - area.x0, area.y1 - area.y0];
+      if (aligned) {
+        const x = xs[cx - cx0]!;
+        const y = ys[cy - cy0]!;
+        const kx = (xs[cx + 1 - cx0]! - x) / CHUNK;
+        const ky = (ys[cy + 1 - cy0]! - y) / CHUNK;
+        const [px0, py0] = [Math.round(x + ax * kx), Math.round(y + ay * ky)];
+        const [px1, py1] = [Math.round(x + (ax + aw) * kx), Math.round(y + (ay + ah) * ky)];
+        ctx.drawImage(canvas, sx + ax * scale, sy + ay * scale, aw * scale, ah * scale, px0, py0, px1 - px0, py1 - py0);
+      } else {
+        ctx.drawImage(canvas, sx + ax * scale, sy + ay * scale, aw * scale, ah * scale, cx * CHUNK + ax, cy * CHUNK + ay, aw, ah);
+      }
+    };
     ctx.save();
     if (aligned) ctx.setTransform(1, 0, 0, 1, 0, 0);
     let pending = 0;
+    const sketched: number[] = [];
 
     for (let py = Math.floor(cy0 / span); py <= Math.floor(cy1 / span); py++) {
       for (let px = Math.floor(cx0 / span); px <= Math.floor(cx1 / span); px++) {
@@ -200,31 +310,53 @@ export class TerrainRenderer {
         let painted = false;
         for (let cy = fy; cy <= ly; cy++) {
           for (let cx = fx; cx <= lx; cx++) {
+            const ci = cy * this.nx + cx;
             const version = page?.versions[(cy - py * span) * span + cx - px * span] ?? 0;
             if (version > 0) painted = true;
-            if (version >= this.changedAt[cy * this.nx + cx]!) continue;
+            if (version >= this.changedAt[ci]!) continue;
             pending++;
-            const dx = cx * CHUNK + CHUNK / 2 - midX;
-            const dy = cy * CHUNK + CHUNK / 2 - midY;
-            wanted.push({ cx, cy, li, d: dx * dx + dy * dy });
+            const changed = this.changedAt[ci]!;
+            wanted.push({ cx, cy, li, d: this.distance(cx, cy, changed, midX, midY), t: changed });
             // Slots that were never painted are transparent, so the stand-in drawn first shows through them.
-            if (version === 0) this.drawStandIn(place, li, cx, cy);
+            const standIn = version === 0 ? this.drawStandIn(place, li, cx, cy) : -1;
+            // The slot is stale only where the chunk was edited, unless it is older than what is known about the edits.
+            // A sketch that is the stand-in itself would only be drawn over its own pixels.
+            if (li > SKETCH_LEVEL && standIn !== SKETCH_LEVEL && (version === 0 || version >= this.clean[ci]!) && this.sketchArea(ci)) sketched.push(ci);
           }
         }
-        if (!page || !painted) continue;
-        page.used = this.frame;
-        place(page.canvas, (fx - px * span) * size, (fy - py * span) * size, size, fx, fy, lx, ly);
+        if (page && painted) {
+          page.used = this.frame;
+          place(page.canvas, (fx - px * span) * size, (fy - py * span) * size, size, fx, fy, lx, ly);
+        }
+        // The sketches go over the pages, which would hide them where they are stale.
+        for (const ci of sketched) this.drawSketch(placePart, ci);
+        sketched.length = 0;
       }
     }
     ctx.restore();
-    wanted.sort((a, b) => a.d - b.d);
+    wanted.sort((a, b) => b.t - a.t || a.d - b.d);
     this.wanted = wanted;
     this.cursor = 0;
     return pending;
   }
 
-  /** Shows the picture of chunk (cx, cy) at another resolution, preferring a fresh one close to `li`. */
-  private drawStandIn(place: Place, li: number, cx: number, cy: number): void {
+  /** Shows the edited part of chunk `ci` from its sketch, if one that is not older than the knowledge of the edits exists. */
+  private drawSketch(placePart: PlacePart, ci: number): void {
+    const cx = ci % this.nx;
+    const cy = (ci - cx) / this.nx;
+    const span = pageSpan(SKETCH_LEVEL);
+    const page = this.pages.get(pageKey(SKETCH_LEVEL, Math.floor(cx / span), Math.floor(cy / span)));
+    const slot = (cy % span) * span + (cx % span);
+    const area = this.sketchArea(ci);
+    if (!page || !area || page.versions[slot]! < this.clean[ci]!) return;
+    const scale = LEVELS[SKETCH_LEVEL]!;
+    const size = CHUNK * scale;
+    page.used = this.frame;
+    placePart(page.canvas, (slot % span) * size, Math.floor(slot / span) * size, scale, cx, cy, area);
+  }
+
+  /** Shows the picture of chunk (cx, cy) at another resolution, preferring a fresh one close to `li`. Returns that resolution's index in `LEVELS`, or -1 if there is none. */
+  private drawStandIn(place: Place, li: number, cx: number, cy: number): number {
     const changed = this.changedAt[cy * this.nx + cx]!;
     let best: TerrainPage | undefined;
     let bestLevel = 0;
@@ -247,11 +379,12 @@ export class TerrainRenderer {
         bestScore = score;
       }
     }
-    if (!best) return;
+    if (!best) return -1;
     const span = pageSpan(bestLevel);
     const size = CHUNK * LEVELS[bestLevel]!;
     best.used = this.frame;
     place(best.canvas, (bestSlot % span) * size, Math.floor(bestSlot / span) * size, size, cx, cy, cx, cy);
+    return bestLevel;
   }
 
   /** Paints wanted chunks for up to `budgetMs`. Returns `true` if more work is waiting. */
@@ -259,7 +392,7 @@ export class TerrainRenderer {
     if (!this.layer || !this.style) return false;
     const start = performance.now();
     while (performance.now() - start < budgetMs) {
-      if (!this.active && !this.startNext()) return false;
+      if (!this.active && !this.startNext()) return this.nextWanted(false) !== undefined;
       const active = this.active!;
       if (this.changedAt[active.cy * this.nx + active.cx]! > active.version) {
         // The terrain changed while this chunk was being painted: start over with the new data.
@@ -267,10 +400,54 @@ export class TerrainRenderer {
         this.active = null;
         continue;
       }
+      if (!this.needs(active)) {
+        // A sketch pass got to this picture first.
+        releaseImage(active.job.img);
+        this.active = null;
+        continue;
+      }
       const done = paintRows(active.job, this.style, ROWS_PER_BAND);
       if (done) this.finish(active);
     }
-    return this.active !== null || this.nextWanted() !== undefined;
+    return this.active !== null || this.nextWanted(false) !== undefined;
+  }
+
+  /**
+   * Paints, before a frame is drawn, the chunks that were edited since they were last painted, so that the edit shows in that
+   * very frame: exactly where this is quick, and as a coarse sketch of the edited part where the exact picture takes much
+   * longer (the fine zooms). No chunk is started after `budgetMs`; the others wait for the next frame, or for `pump`.
+   */
+  sketch(view: Rect, pixelScale: number, budgetMs: number): void {
+    if (!this.layer || !this.style || this.edited.size === 0) return;
+    const li = levelIndex(pixelScale);
+    this.viewLevel = li;
+    const level = Math.min(li, SKETCH_LEVEL);
+    const cx0 = Math.max(0, Math.floor(view.x0 / CHUNK));
+    const cy0 = Math.max(0, Math.floor(view.y0 / CHUNK));
+    const cx1 = Math.min(this.nx - 1, Math.floor(view.x1 / CHUNK));
+    const cy1 = Math.min(this.ny - 1, Math.floor(view.y1 / CHUNK));
+    const midX = (view.x0 + view.x1) / 2;
+    const midY = (view.y0 + view.y1) / 2;
+    const due: Array<Wanted & { d: number; t: number }> = [];
+    for (const ci of this.edited) {
+      const cx = ci % this.nx;
+      const cy = (ci - cx) / this.nx;
+      if (cx < cx0 || cx > cx1 || cy < cy0 || cy > cy1) continue;
+      const chunk = { cx, cy, li: level };
+      // Edits that barely reach this chunk leave nothing to sketch; its exact picture is made later.
+      if ((level === li || this.sketchArea(ci)) && this.needs(chunk)) {
+        const changed = this.changedAt[ci]!;
+        due.push({ ...chunk, d: this.distance(cx, cy, changed, midX, midY), t: changed });
+      }
+    }
+    due.sort((a, b) => b.t - a.t || a.d - b.d);
+    const start = performance.now();
+    for (const { cx, cy } of due) {
+      if (performance.now() - start >= budgetMs) break;
+      const job = this.makeJob(cx, cy, LEVELS[level]!);
+      paintRows(job, this.style, job.n);
+      this.finish({ cx, cy, li: level, job, version: this.epoch });
+    }
   }
 
   private needs(w: Wanted): boolean {
@@ -280,18 +457,23 @@ export class TerrainRenderer {
     return version < this.changedAt[w.cy * this.nx + w.cx]!;
   }
 
-  /** The first wanted chunk that still lacks a fresh picture; the cursor skips what is done so a long list stays cheap. */
-  private nextWanted(): Wanted | undefined {
-    while (this.cursor < this.wanted.length) {
-      const next = this.wanted[this.cursor]!;
-      if (this.needs(next)) return next;
-      this.cursor++;
+  /**
+   * The first wanted chunk that still lacks a fresh picture; the cursor skips what is done so a long list stays cheap.
+   * With `ready`, chunks that wait for the edits to settle are passed over.
+   */
+  private nextWanted(ready: boolean): Wanted | undefined {
+    while (this.cursor < this.wanted.length && !this.needs(this.wanted[this.cursor]!)) this.cursor++;
+    if (!ready) return this.wanted[this.cursor];
+    const settling = this.settleMs > 0 && performance.now() - this.lastEditAt < this.settleMs;
+    for (let i = this.cursor; i < this.wanted.length; i++) {
+      const w = this.wanted[i]!;
+      if (this.needs(w) && !(settling && w.li > SKETCH_LEVEL && this.edited.has(w.cy * this.nx + w.cx))) return w;
     }
     return undefined;
   }
 
   private startNext(): boolean {
-    const next = this.nextWanted();
+    const next = this.nextWanted(true);
     if (!next) return false;
     this.active = { cx: next.cx, cy: next.cy, li: next.li, job: this.makeJob(next.cx, next.cy, LEVELS[next.li]!), version: this.epoch };
     return true;
@@ -343,6 +525,13 @@ export class TerrainRenderer {
     releaseImage(job.img);
     this.bumped++;
     this.pages.trim(this.frame);
+    // The picture at the resolution on screen, as new as the latest edit, takes over from the sketch; the edits are all in it.
+    const ci = cy * this.nx + cx;
+    if (li === this.viewLevel && version >= this.changedAt[ci]!) {
+      this.dirty.fill(0, ci * 4, ci * 4 + 4);
+      this.clean[ci] = Math.max(this.clean[ci]!, version);
+      this.edited.delete(ci);
+    }
   }
 
   /**
@@ -378,6 +567,8 @@ export class TerrainRenderer {
   dispose(): void {
     this.cancelActive();
     this.pages.clear();
+    this.edited.clear();
+    this.dirty.fill(0);
     this.wanted = [];
     this.cursor = 0;
   }

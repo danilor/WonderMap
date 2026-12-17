@@ -20,12 +20,21 @@ export interface Viewport {
  */
 export const WORKSPACE_COLOR = '#2a2927';
 
+/** Longest (ms) the frame waits for the pictures of just edited chunks before it is drawn; the rest is painted after it. */
+const SKETCH_BUDGET_MS = 6;
+/** How long (ms) after an edit the exact pictures of the chunks it touched wait for the next stroke segment (see `TerrainRenderer.settleMs`). */
+const SETTLE_MS = 80;
+
 /**
  * Draws the live editor view of a map: workspace, drop shadow, terrain, objects, labels and frame.
  * It owns the terrain chunk cache; everything else is drawn directly every frame.
  */
 export class MapRenderer {
   readonly terrain = new TerrainRenderer();
+
+  constructor() {
+    this.terrain.settleMs = SETTLE_MS;
+  }
 
   /** Number of terrain pictures that changed, used to know when a redraw is needed. */
   get revision(): number {
@@ -67,10 +76,12 @@ export class MapRenderer {
     let pending = 0;
     if (land.visible) {
       this.terrain.sync({ layer: doc.terrain, settings: doc.settings, theme, seed: doc.seed });
+      // What an edit just changed is painted before the frame, so that it shows at once instead of a frame (or many) later.
+      this.terrain.sketch(view, pixelScale, SKETCH_BUDGET_MS);
       pending = this.terrain.draw(ctx, view, pixelScale);
       fadeTerrain(ctx, theme, doc.width, doc.height, land.opacity);
     }
-    const scene = { view, pixelScale, grid: doc.settings.grid, zoom: cam.zoom };
+    const scene = { view, pixelScale, grid: doc.settings.grid, zoom: cam.zoom, live: true };
     drawObjects(ctx, doc, theme, scene);
     drawFinish(ctx, doc, theme, scene);
     ctx.restore();

@@ -196,7 +196,7 @@ the frames and the check that a theme's frame exists live in `themeCatalog.ts`, 
 | `shapes.ts` | `blob`, `wobble`, `jagged`, `chaikin`, `catmullRom`, `resample`, `ribbon` and other outline builders |
 | `draw.ts` | `shape`, `line`, `ellipse`, `taper`, `dot`, gradients, `clipped`, `groundShadow`, `hatch`, `stipple`, `shades(base)` |
 | `texture.ts` | Seamless-tile helpers for terrains: `noiseTile`, `ticks`, `speckles`, `blotches`, `waves`, `wrapped` |
-| `surface.ts` | `createCanvas`, `context2d` (the canvas factory, which the tests replace with a fake) |
+| `surface.ts` | `createCanvas`, `context2d` (the canvas factory, which the tests replace with a fake) and `gpuContext2d` (a context for a canvas that is only drawn from, which the browser keeps on the GPU) |
 | `bounds.ts` | `overdraw(size)` |
 | `define.ts` | The `define…` helpers |
 
@@ -353,6 +353,11 @@ the document, the camera, the size, a finished terrain chunk, or the overlay sta
 `MapRenderer.draw` for the picture, then spends up to 9 ms (`PUMP_BUDGET_MS`) painting terrain chunks that are still
 missing, so the window stays responsive on big maps.
 
+What the pointer has just changed is not left to that pump. `MapRenderer.draw` first lets the terrain paint a quick
+version of the edited chunks (`TerrainRenderer.sketch`, at most 6 ms: `SKETCH_BUDGET_MS`), so a stroke shows in the very
+frame of the pointer event; the exact pictures of those chunks follow from the pump once the pointer has paused for 80 ms
+(`SETTLE_MS`). See [8.3](#83-terrain-pipeline).
+
 ### 8.2 Scene order
 
 `engine/scene.ts` composes everything above the terrain. **The editor view and the exporter use the same functions**, so
@@ -401,6 +406,27 @@ Only things inside the visible rectangle are drawn.
   least-recently-used cache keeps at most 40 megapixels. `renderTo()` paints everything for the exporter, with progress
   and cancel.
 
+**Edits show at once.** A chunk takes about 2 ms to paint at ×0.5 or coarser, but 10 to 100 times that at a fine zoom or
+on a screen with a high pixel density. Painting the edited chunks like all others left the first dab of a stroke
+invisible for tens of milliseconds to seconds, and every further segment restarted a chunk that was half done, so a drag
+could show nothing until it stopped. The renderer therefore shows an edit in two steps. `sync` records, per chunk, the
+box that the edits since its last clean picture can have changed (the changed cells plus 18: the reach of the blur and of
+the shifted shadow) and the middle of the latest edit. `sketch()`, which `MapRenderer.draw` calls between `sync` and
+`draw`, paints the edited chunks at ×0.5 within a budget of 6 ms (the rest waits for the next frame or the pump), and
+`draw` lays each sketch over the stale picture on the changed cells plus 8: the coast, the beach and the terrain blend,
+not the far reach of the shallows. A chunk that has no picture at this zoom yet is shown from its sketch alone. At ×0.5 or
+coarser `sketch()` paints the exact picture instead, since that costs no more.
+
+The exact picture follows from the pump as always, but while the latest edit is less than 80 ms old (`settleMs`, set by
+`MapRenderer`) the chunks that were edited wait their turn, so a stroke costs only sketches and the exact pictures start
+when the pointer pauses. Chunks that were not edited, and views at ×0.5 or coarser, never wait. Pending chunks are
+painted newest edit first, and those of the latest edit nearest to the middle of that edit, so the dab under the pointer
+comes before the rest of the view wherever the view is centred; chunks of older edits and chunks that nothing edited
+follow, nearest to the middle of the view. A sketch is only laid over a picture that is at least as new as the chunk's
+`clean` epoch: a change of look makes every picture stale in ways the box does not tell, so it forgets the boxes and no
+sketch is ever patched onto a picture of the old look. The boxes are reset when the exact picture at the zoom of the view
+is done.
+
 ### 8.4 Sprites
 
 `engine/sprites/spriteCache.ts` rasterizes a symbol once per (symbol, variant, theme, level) and reuses the bitmap
@@ -432,7 +458,12 @@ drawn pixels, not the whole box.
   line. A name that follows a path keeps its true size at every zoom (it is not enlarged when the map is zoomed out), and
   it is picked, selected and erased through the boxes of its letters, so it is hit where it is drawn.
 - **Paper** (`engine/paper.ts`): a 512 px fibre texture, generated once per theme, is multiplied over the whole map, and
-  a vignette darkens the edges.
+  a vignette darkens the edges. The multiply is a pattern fill of the whole canvas, which the live view repeats on every
+  frame, and a pattern that comes from a software canvas costs the main thread about 11 ns for every pixel of the map
+  canvas each time (100 to 190 ms full screen at ×1.75). So the tile is made in software once (its pixels are read and
+  written, `willReadFrequently`), and the live view (`SceneOptions.live`, set by `MapRenderer`) paints from a copy of it
+  on a canvas that stays on the GPU (`gpuContext2d`). Exports and the pictures of `ASSETS.md` keep the software tile, so
+  their pixels do not change.
 
 ### 8.6 Picking
 
@@ -472,7 +503,7 @@ hotkeys, blurbs and status hints; the rail, panels and status bar all read it.
 | Select | `selectTool.ts`, `selectionGeometry.ts`, `groupTransform.ts` | Click or marquee, Shift adds, drag moves, Alt+drag copies, handles scale and rotate one item (Shift snaps to 15°), path nodes can be dragged, added and removed, arrows nudge (a name on a path slides along it), Ctrl+D / Ctrl+A / Delete / PgUp / PgDn. **Two or more selected things get one box** with four corner handles and a round rotate handle (`groupTransform.ts`, pure): a corner scales the whole group about the opposite corner, the round handle turns it about the middle of the box (Shift snaps to 15°). Every kind follows its own rules: a symbol changes position and scale, and turns only if its art can rotate (trees and houses orbit but stay upright), a name changes position, size and, when it stands on its own, rotation, a name on a path only changes size and keeps its distance to the line in proportion, and a path moves its points and its width within the style's limits. The group is transformed from the document as it stood when the drag began, so a drag never accumulates rounding. Past 150 selected things (`MAX_OUTLINED`) the outline of each one is skipped and the box stands for all of them |
 | Ruler | `rulerTool.ts`, `model/ruler.ts` | Click the corners of a line, double-click or Enter finishes, Backspace takes back a corner, Esc clears it. The tag at the end of the line and the Ruler panel tell the length in the map's unit (`gridScale` × cells, e.g. *12.5 miles*), in cells and in pixels. The line lives in the store, not in the document, and goes away when the tool changes |
 | Pan | (cursor only) | Panning itself is handled by the map view |
-| Land | `terrainTool.ts` | Clones the grid on pointer-down, paints capsule segments into it in place (`paintStroke`; edge noise makes overlapping strokes share one natural edge), `touch()` per segment, one undo step on release. Modes: paint, recolor (land only), sea |
+| Land | `terrainTool.ts` | Clones the grid on pointer-down, paints capsule segments into it in place (`paintStroke`; edge noise makes overlapping strokes share one natural edge), `touch()` per segment, one undo step on release. Modes: paint, recolor (land only), sea. The renderer sketches each segment in the frame it was made in and paints the exact picture when the pointer pauses ([8.3](#83-terrain-pipeline)), so the stroke shows under the pointer at once, at any zoom |
 | Stamp | `symbolTool.ts`, `scatter.ts` | Click places one symbol (random variant, flip and scale if enabled); with a brush selected, dragging scatters. The scatter works on a fixed lattice where each cell owns one hashed candidate, so sweeping over a spot twice never doubles it |
 | Paths | `pathTool.ts` | Freehand drag, sampled at ≥ max(2, 3·px), simplified with `simplifyStroke(2.2·px)`, capped at 600 points, committed on release |
 | Text | `labelTool.ts`, `editor/LabelEditor.tsx` | A click opens an in-place text box; Enter commits, Esc cancels. With *Follow a river or road* on and a line within 40 screen px of the click, the box is drawn along that line and the name is committed with an `onPath` anchor (`followPath`) |
@@ -647,7 +678,7 @@ version) in four stages:
 | Layer | Tool | Where | What it covers |
 |-------|------|-------|----------------|
 | Art | Vitest | `illustrations/tests/` | The catalog's rules (ids, categories, design boxes, brushes, terrains, themes, frames, fonts, path widths, overdraw) and a smoke test that draws **every variant of every symbol, every terrain tile, path style and frame** on a recording fake canvas. It checks that nothing throws, nothing paints NaN or an invalid colour, something is painted, the same seed always gives the same drawing, and the variants really differ |
-| Logic | Vitest | `client/src/**/*.test.ts` | The document model and operations, terrain painting and the RLE format, history limits, camera maths, picking, paths, labels (and how much they are enlarged when the map is zoomed out), **layers** (what is hidden, locked or faded, what picking may reach, the tool guard), **names on a path** (where along a line a name sits, the letters' angles and spacing, detaching and copying with the path), the **group transform** (scale and rotate about a point, per-kind rules, nothing drifting over a long drag), the **hex grid** (cell centres, edges, the 8 px cutoff), the **ruler** (length, cells, units), where the **+** chips go, symbols, scatter, selection geometry, terrain fields, the shipped sample world, the **example maps** (the registry, the builder that makes them, and that each committed file is exactly what its code makes, [14.7](#147-the-example-maps-npm-run-samples)), the **asset catalog guard** that fails when `ASSETS.md` or its pictures are out of date ([14.6](#146-the-asset-catalog-assetsmd)), and the **start-up guard** (`startup.test.ts`) that fails when something the title screen loads imports the art ([15](#15-performance-and-limits)) |
+| Logic | Vitest | `client/src/**/*.test.ts` | The document model and operations, terrain painting and the RLE format, history limits, camera maths, picking, paths, labels (and how much they are enlarged when the map is zoomed out), **layers** (what is hidden, locked or faded, what picking may reach, the tool guard), **names on a path** (where along a line a name sits, the letters' angles and spacing, detaching and copying with the path), the **group transform** (scale and rotate about a point, per-kind rules, nothing drifting over a long drag), the **hex grid** (cell centres, edges, the 8 px cutoff), the **ruler** (length, cells, units), where the **+** chips go, symbols, scatter, selection geometry, terrain fields, the **terrain renderer** (chunk pages, stand-ins, and the sketches that show an edit at once with the order they are painted in and the hold-off of the exact pictures), the **paper** tiles (software for an export, a copy on the GPU for the live view), the shipped sample world, the **example maps** (the registry, the builder that makes them, and that each committed file is exactly what its code makes, [14.7](#147-the-example-maps-npm-run-samples)), the **asset catalog guard** that fails when `ASSETS.md` or its pictures are out of date ([14.6](#146-the-asset-catalog-assetsmd)), and the **start-up guard** (`startup.test.ts`) that fails when something the title screen loads imports the art ([15](#15-performance-and-limits)) |
 | API | Vitest + supertest | `server/tests/` | Every endpoint, body validation, ids that could escape the data folder, overlapping saves, thumbnails and dates, 404s, and the static-file and cache headers |
 | End to end | Playwright | `e2e/` | The real production build in a real browser: creating a world, painting, undo and redo, box selection, hotkeys, zoom, saving and reloading, adding canvas, renaming and restyling, exporting a PNG, downloading and importing a project file, the sample world, every example map on the title screen (its picture, and that opening it makes an editable copy), the Layers panel (hide, lock, fade, saved with the map), a name that follows a river and slides along it, the box around a group (move, scale, rotate, undo, a 120-piece crowd), the ruler and the hex grid, and the server going away and coming back |
 
@@ -853,6 +884,8 @@ is committed.
 | Topic | Design |
 |-------|--------|
 | Terrain | 4 px cells; 256 px chunks painted lazily, time-sliced (8-row bands, 9 ms per frame), at four detail levels, within a 40 MP LRU |
+| Drawing on the land | A stroke shows in the frame of the pointer event: the edited chunks are sketched at ×0.5 before the frame is drawn (6 ms budget) and their exact pictures wait 80 ms for the next segment ([8.3](#83-terrain-pipeline)). Measured in headless Edge on the *World* preset (brush radius 70): the first dab of a click is visible after 4 ms instead of 437 to 1,335 ms at ×2 on a screen with twice the pixels, and after 17 instead of 70 to 86 ms at ×1 on a normal screen; the dot is 90 % there after about 0.2 s instead of 0.9 to 2.8 s. At ×2 on a normal screen a drag showed its first mark after 3 ms instead of 1,148 ms, and the median frame of the app took 2.6 ms instead of 9.5 ms |
+| Whole-map frame | Each redraw (every segment of a land stroke, every camera move) paints the paper over the whole map canvas. With the paper tile on a software canvas that single fill took 100 to 190 ms of main-thread paint per frame at ×1.75, whatever else was on the map; the live view now takes it from a GPU canvas ([8.5](#85-paths-labels-paper)). Measured in headless Edge on a 3840 × 2400 screen at 175 %, with the whole map in view and a land drag: the *World* preset went from a median frame of 36 to 43 ms (about 39 freezes over 50 ms in 3 s) to 7 ms (none), *Aldoria* from 67 to 77 ms to 9 ms, and *Hogwarts* (2,806 symbols, whose drawing now makes up most of the frame) from 70 to 132 ms to 20 to 26 ms. The first click of a stroke shows after 64 to 160 ms instead of 376 to 400 ms, later ones after 24 to 80 ms |
 | Symbols | One bitmap per (symbol, variant, theme, level), 48 MP LRU; only visible symbols are drawn; labels and paths cached per object |
 | Render loop | Paints a frame only when the document, camera, size, fonts or terrain pictures changed |
 | Layers | A layer at full opacity costs nothing extra. A faded one is painted tile by tile (2048 × 2048 px, 16 MB) into one reusable scratch canvas and laid over the map once per tile; a hidden one is skipped |

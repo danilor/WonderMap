@@ -29,3 +29,13 @@ export function context2d(canvas: HTMLCanvasElement, readback = false): CanvasRe
   if (!ctx) throw new Error('Could not create a 2D canvas context (out of memory?)');
   return ctx;
 }
+
+/**
+ * A 2D context for a canvas that is only drawn from (a pattern, a stamp) and never read back: the browser keeps it on the GPU.
+ * Asking for `willReadFrequently: false` out loud also stops the browser from moving it to software because the page reads pixels back elsewhere.
+ */
+export function gpuContext2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+  const ctx = canvas.getContext('2d', { willReadFrequently: false });
+  if (!ctx) throw new Error('Could not create a 2D canvas context (out of memory?)');
+  return ctx;
+}

@@ -37,6 +37,26 @@ function look(page: Page, mode: 'remember' | 'compare'): Promise<number> {
   );
 }
 
+/**
+ * Remembers the picture of the bare map once it has stopped changing. The terrain is painted from the middle outwards for a
+ * second or more after the map opens; a picture remembered earlier would be a half-painted one, and the frames are quick
+ * enough for the test to get there first.
+ */
+async function rememberSettled(page: Page): Promise<void> {
+  let still = 0;
+  await look(page, 'remember');
+  await expect
+    .poll(
+      async () => {
+        still = (await look(page, 'compare')) === 0 ? still + 1 : 0;
+        await look(page, 'remember');
+        return still;
+      },
+      { message: 'the first picture of the map should settle', timeout: 30_000, intervals: [100] },
+    )
+    .toBeGreaterThanOrEqual(5);
+}
+
 test('a map above the old 40 megapixel limit opens, paints, zooms, undoes and saves', async ({ page, editor, library }) => {
   const id = await editor.createWorld({ name: unique('Giant'), preset: 'giant' });
   expect(await editor.size()).toEqual({ width: 12000, height: 8000 });
@@ -44,7 +64,7 @@ test('a map above the old 40 megapixel limit opens, paints, zooms, undoes and sa
   const readout = page.getByTestId('zoom-readout');
   await page.getByTestId('zoom-fit').click();
   const whole = await readout.innerText();
-  await look(page, 'remember');
+  await rememberSettled(page);
 
   await editor.paintTerrain('grass', island);
   await page.mouse.move(2, 2);
@@ -69,7 +89,7 @@ test('the biggest map the limits allow can be created, painted and saved', async
   expect(await editor.size()).toEqual({ width: 16000, height: 10000 });
 
   await page.getByTestId('zoom-fit').click();
-  await look(page, 'remember');
+  await rememberSettled(page);
   await editor.paintTerrain('stone', island);
   await page.mouse.move(2, 2);
   await expect.poll(() => look(page, 'compare'), { timeout: 30_000 }).toBeGreaterThan(0.01);

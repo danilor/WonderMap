@@ -1,10 +1,11 @@
-import { context2d, createCanvas, darken, mix, parseColor, rgba, tileFbm } from '@wondermap/illustrations/kit';
+import { context2d, createCanvas, darken, gpuContext2d, mix, parseColor, rgba, tileFbm } from '@wondermap/illustrations/kit';
 import type { MapTheme } from '@wondermap/illustrations';
 
 /** The final "printed on paper" touches: a faint fibre texture and darker edges. */
 
 const TILE = 512;
 const tiles = new Map<string, HTMLCanvasElement>();
+const liveTiles = new Map<string, HTMLCanvasElement>();
 
 function paperTile(theme: MapTheme): HTMLCanvasElement {
   const hit = tiles.get(theme.id);
@@ -37,14 +38,28 @@ function paperTile(theme: MapTheme): HTMLCanvasElement {
   return canvas;
 }
 
-/** Paints the paper overlay over the map rectangle. `ctx` is in map space. */
-export function drawPaper(ctx: CanvasRenderingContext2D, theme: MapTheme, width: number, height: number): void {
+/**
+ * The same tile on a canvas the browser keeps on the GPU. Painting a pattern from a software canvas costs the main thread about
+ * 10 ns for every pixel of the map canvas, on every frame (~100 ms full screen on a high-density display), which is what the live view
+ * repaints while you draw. Exports keep the software tile, so their pixels stay exactly what they were.
+ */
+function liveTile(theme: MapTheme): HTMLCanvasElement {
+  const hit = liveTiles.get(theme.id);
+  if (hit) return hit;
+  const canvas = createCanvas(TILE, TILE);
+  gpuContext2d(canvas).drawImage(paperTile(theme), 0, 0);
+  liveTiles.set(theme.id, canvas);
+  return canvas;
+}
+
+/** Paints the paper overlay over the map rectangle. `ctx` is in map space. `live` is for the editor's view, which repaints all the time; exports leave it out. */
+export function drawPaper(ctx: CanvasRenderingContext2D, theme: MapTheme, width: number, height: number, live = false): void {
   const { strength, vignette, color } = theme.paper;
   if (strength > 0.005) {
     ctx.save();
     ctx.globalCompositeOperation = 'multiply';
     ctx.globalAlpha = Math.min(1, strength);
-    const pattern = ctx.createPattern(paperTile(theme), 'repeat');
+    const pattern = ctx.createPattern(live ? liveTile(theme) : paperTile(theme), 'repeat');
     if (pattern) {
       ctx.fillStyle = pattern;
       ctx.fillRect(0, 0, width, height);
@@ -67,4 +82,5 @@ export function drawPaper(ctx: CanvasRenderingContext2D, theme: MapTheme, width:
 
 export function clearPaperCache(): void {
   tiles.clear();
+  liveTiles.clear();
 }
